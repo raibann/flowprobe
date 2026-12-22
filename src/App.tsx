@@ -1,0 +1,277 @@
+import { Background, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow, type Viewport } from '@xyflow/react'
+import { ChevronDownIcon, ChevronRightIcon, GitForkIcon, LanguagesIcon, ListOrderedIcon, MaximizeIcon, MinusIcon, MonitorIcon, MoonIcon, PlayIcon, PlusIcon, SquareIcon, SunIcon, TerminalIcon, Undo2Icon, XIcon } from 'lucide-react'
+import { useTheme } from 'next-themes'
+import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { Button } from '@/components/ui/button'
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Separator } from '@/components/ui/separator'
+import { Textarea } from '@/components/ui/textarea'
+import { cn } from '@/lib/utils'
+import { parseCurl } from '../shared/curl.ts'
+import type { Collection, FlowNode, ImportedOp, NodeData, Step } from '../shared/types.ts'
+import { emptyRequest, errorMessage, requestNode } from '../shared/util.ts'
+import { api } from './api.ts'
+import { IconButton, IconChoice, Labeled, Note, Problem, STATUS, mono, ms } from './controls.tsx'
+import { FlowTabs, NewCollectionHost, RenameCollection, deleteCollection, exportFile, newCollection } from './Collections.tsx'
+import { dateTime, setLang, t, useLang, type Key, type Lang } from './i18n.ts'
+import { ImportDialog } from './ImportDialog.tsx'
+import { Inspector } from './Inspector.tsx'
+import { Logo } from './Logo.tsx'
+import { BLOCK_ICONS, nodeTypes } from './nodes.tsx'
+import { Sidebar } from './Sidebar.tsx'
+import { addFlow, addNode, addOp, attempt, beforeChange, boot, closeRun, connect, notify, onEdgesChange, onNodesChange, run, undo, useStore } from './store.ts'
+
+const BLOCKS: [keyof typeof BLOCK_ICONS, Key, () => NodeData][] = [
+  ['request', 'Request', () => requestNode('New request', emptyRequest())],
+  ['condition', 'Condition', () => ({ kind: 'condition', name: 'Condition', left: '', op: 'eq', right: '' })],
+  ['loop', 'Loop', () => ({ kind: 'loop', name: 'Loop', mode: 'count', source: '3', item: 'item' })],
+  ['delay', 'Delay', () => ({ kind: 'delay', name: 'Delay', ms: '1000' })],
+]
+
+const splash = 'grid min-h-screen place-content-center justify-items-center gap-3'
+
+export function App() {
+  useLang()
+  const ready = useStore((s) => s.ready)
+  const [failed, setFailed] = useState('')
+  const started = useRef(false)
+  useEffect(() => {
+    if (started.current) return
+    started.current = true
+    boot().catch((e) => setFailed(errorMessage(e)))
+  }, [])
+  if (failed) return <main className={splash}><Problem>{failed}</Problem><Button type="button" variant="outline" onClick={() => location.reload()}>{t('Try again')}</Button></main>
+  if (!ready) return <main className={splash}><Note>{t('Opening your flows…')}</Note></main>
+  return <ReactFlowProvider><Workspace /></ReactFlowProvider>
+}
+
+function Workspace() {
+  const [dialog, setDialog] = useState<{ type: 'import'; into?: Collection } | { type: 'curl' } | null>(null)
+  const canvas = useRef<HTMLDivElement>(null)
+  const { screenToFlowPosition, fitView, getViewport, setViewport, setCenter, getZoom, zoomIn, zoomOut } = useReactFlow()
+  const id = useStore((s) => s.id)
+  const nodes = useStore((s) => s.nodes)
+  const edges = useStore((s) => s.edges)
+  const steps = useStore((s) => s.steps)
+
+  // Blocks have no size until they are measured, so fitting earlier would clip them.
+  const measured = useNodesInitialized()
+  const fitted = useRef('')
+  // Each flow keeps its own scroll position and zoom.
+  const views = useRef(new Map<string, Viewport>())
+  useEffect(() => {
+    const view = views.current.get(id)
+    if (view) {
+      fitted.current = id
+      void setViewport(view)
+    }
+    return () => { if (fitted.current === id) views.current.set(id, getViewport()) }
+  }, [id, getViewport, setViewport])
+  useEffect(() => {
+    if (!measured || fitted.current === id) return
+    fitted.current = id
+    void fitView({ padding: '5%', maxZoom: 1 })
+  }, [id, measured, fitView])
+  useEffect(() => {
+    // Captured first, so Ctrl+Enter does not also press the focused button.
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || document.querySelector('[role=dialog], [role=alertdialog]')) return
+      if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); void run() }
+      if (e.key === 'z' && !e.shiftKey && !(e.target as HTMLElement).closest('input, textarea, select')) { e.preventDefault(); undo() }
+    }
+    addEventListener('keydown', onKey, true)
+    return () => removeEventListener('keydown', onKey, true)
+  }, [])
+
+  /** Right of the selected block (or the last one), moved down past anything in the way and scrolled into view. */
+  const spot = () => {
+    const { nodes: all, selected } = useStore.getState()
+    const from = all.find((n) => n.id === selected) ?? all.at(-1)!
+    const p = { x: from.position.x + (from.type === 'start' ? 200 : 290), y: from.position.y }
+    while (all.some((n) => p.x < n.position.x + (n.type === 'start' ? 120 : 240) && n.position.x < p.x + 240 && Math.abs(n.position.y - p.y) < 170)) p.y += 40
+    const box = canvas.current!.getBoundingClientRect()
+    const min = screenToFlowPosition({ x: box.left, y: box.top })
+    // Adding a block opens the settings panel, which takes 380px from the right.
+    const panel = selected ? 0 : 380
+    const max = screenToFlowPosition({ x: box.right - panel, y: box.bottom })
+    if (p.x < min.x || p.y < min.y || p.x + 230 > max.x || p.y + 200 > max.y) void setCenter(p.x + 115 + panel / 2 / getZoom(), p.y + 80, { zoom: getZoom(), duration: 200 })
+    return p
+  }
+  const taken = new Set(steps.filter((s) => s.port).map((s) => `${s.nodeId}:${s.port}`))
+  const shown = edges.map((e) => {
+    const from = nodes.find((n) => n.id === e.source)
+    const hit = from?.type === 'start' ? steps.some((s) => s.nodeId === e.target) : taken.has(`${e.source}:${e.sourceHandle}`) || (e.sourceHandle === 'each' && steps.some((s) => s.nodeId === e.target))
+    return { ...e, className: `${hit ? 'taken' : ''} ${e.sourceHandle === 'fail' ? 'fail' : ''}` }
+  })
+
+  return (
+    <div className="grid h-screen grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_auto_minmax(0,1fr)_auto] text-sm min-[761px]:grid-cols-[auto_minmax(0,1fr)_auto] min-[761px]:grid-rows-[auto_auto_minmax(0,1fr)_auto]">
+      <TopBar />
+      <Sidebar onImport={(into) => setDialog({ type: 'import', into })} onAdd={(c, op) => (id ? addOp(c, op, spot()) : notify(t('Open a flow first.'), true))} />
+      <FlowTabs />
+      <main className="relative row-start-4 min-h-0 min-[761px]:col-start-2 min-[761px]:row-start-3" ref={canvas}
+        onDragOver={(e) => { if (id && e.dataTransfer.types.includes('application/flowprobe')) e.preventDefault() }}
+        onDrop={(e) => {
+          const raw = e.dataTransfer.getData('application/flowprobe')
+          if (!raw) return
+          const [cid, key] = JSON.parse(raw) as [string, string]
+          const c = useStore.getState().collections.find((x) => x.id === cid)
+          const op = c?.ops.find((o: ImportedOp) => o.opKey === key)
+          if (c && op) addOp(c, op, screenToFlowPosition({ x: e.clientX, y: e.clientY }))
+        }}>
+        {id ? <><ReactFlow<FlowNode> nodes={nodes} edges={shown} nodeTypes={nodeTypes} minZoom={0.15} maxZoom={1.75}
+          onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={connect}
+          isValidConnection={(c) => c.source !== c.target}
+          onNodeDragStart={beforeChange}
+          onNodeClick={(_, n) => useStore.setState({ selected: n.type === 'start' ? null : n.id })}
+          onPaneClick={() => useStore.setState({ selected: null })}
+          onBeforeDelete={async ({ nodes: gone, edges: cut }) => {
+            const keep = gone.filter((n) => n.type !== 'start')
+            if (!keep.length && !cut.length) return false
+            beforeChange()
+            return { nodes: keep, edges: keep.length === gone.length ? cut : cut.filter((e) => keep.some((n) => n.id === e.source || n.id === e.target)) }
+          }}
+          onNodesDelete={() => useStore.setState({ selected: null })}
+          deleteKeyCode={['Backspace', 'Delete']}>
+          <Background gap={20} size={2.4} />
+        </ReactFlow>
+        <div className="absolute bottom-3.5 left-3 z-10 flex flex-col rounded-lg border bg-card p-0.5 shadow-sm" role="toolbar" aria-label={t('Zoom')}>
+          <IconButton icon={PlusIcon} label={t('Zoom in')} onClick={() => void zoomIn()} />
+          <IconButton icon={MinusIcon} label={t('Zoom out')} onClick={() => void zoomOut()} />
+          <IconButton icon={MaximizeIcon} label={t('Fit to screen')} onClick={() => void fitView({ padding: '5%', maxZoom: 1 })} />
+        </div>
+        <div className="absolute bottom-3.5 left-1/2 z-10 flex max-w-[calc(100%-7rem)] -translate-x-1/2 items-center overflow-x-auto rounded-lg border bg-card p-1 shadow-sm" role="toolbar" aria-label={t('Add blocks')}>
+          {BLOCKS.map(([kind, label, make]) => { const Icon = BLOCK_ICONS[kind]; return <Button type="button" variant="ghost" key={label} onClick={() => addNode(make(), spot())}><Icon />{t(label)}</Button> })}
+          <Button type="button" variant="ghost" onClick={() => setDialog({ type: 'curl' })}><TerminalIcon />{t('Paste cURL')}</Button>
+          <Separator orientation="vertical" className="mx-1 my-1.5" />
+          <UndoButton />
+        </div>
+        {nodes.length === 1 && <p className="pointer-events-none absolute inset-x-5 top-6 text-center text-muted-foreground">{t('Add a request from any collection or from the bar below, then drag a line from Start to it.')}</p>}
+        </> : <div className="grid h-full place-content-center justify-items-center gap-3 px-5 text-center">
+          <Note>{t('No flow is open. Pick a collection, or create a new one.')}</Note>
+          <Button type="button" onClick={newCollection}><PlusIcon data-icon="inline-start" />{t('New collection')}</Button>
+        </div>}
+      </main>
+      <Inspector />
+      <RunLog />
+      <NewCollectionHost />
+      {dialog?.type === 'import' && <ImportDialog into={dialog.into} onClose={() => setDialog(null)} />}
+      {dialog?.type === 'curl' && <CurlDialog onClose={() => setDialog(null)} onAdd={(d) => addNode(d, spot())} />}
+    </div>
+  )
+}
+
+const UndoButton = () => <IconButton icon={Undo2Icon} label={t('Undo')} disabled={!useStore((s) => s.undo.length)} onClick={undo} />
+
+function CurlDialog({ onClose, onAdd }: { onClose: () => void; onAdd: (d: NodeData) => void }) {
+  const [text, setText] = useState('')
+  const [error, setError] = useState('')
+  const submit = (e: FormEvent) => {
+    e.preventDefault()
+    try {
+      const { name, request } = parseCurl(text)
+      onAdd(requestNode(name, request))
+      onClose()
+    } catch (err) { setError(errorMessage(err)) }
+  }
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
+      <DialogContent className="sm:max-w-xl">
+        <DialogHeader><DialogTitle>{t('Paste a cURL command')}</DialogTitle><DialogDescription>{t('It becomes a request block on the canvas.')}</DialogDescription></DialogHeader>
+        <form className="flex min-w-0 flex-col gap-4" onSubmit={submit}>
+          <Labeled label={t('Command')}>{(f) => <Textarea id={f} className={cn(mono, 'max-h-72 min-h-36')} value={text} spellCheck={false} placeholder="curl https://api.example.com/events -H 'Authorization: Bearer …'" onChange={(e) => setText(e.target.value)} />}</Labeled>
+          {error && <Problem>{error}</Problem>}
+          <DialogFooter><Button type="submit" disabled={!text.trim()}>{t('Add request')}</Button></DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  )
+}
+
+const BRANCHES = [
+  { value: 'order', text: 'Top to bottom', icon: ListOrderedIcon, hint: 'Finishes each branch before starting the next one down.' },
+  { value: 'parallel', text: 'Parallel', icon: GitForkIcon, hint: 'Starts all branches at once. Use it when they don’t depend on each other.' },
+] as const
+const THEMES = [
+  { value: 'system', text: 'System', icon: MonitorIcon },
+  { value: 'light', text: 'Light', icon: SunIcon },
+  { value: 'dark', text: 'Dark', icon: MoonIcon },
+] as const
+
+const SAVING = { saved: 'Saved', saving: 'Saving…', error: 'Not saved' } as const
+
+function TopBar() {
+  const { id, name, running, parallel, saving, edges } = useStore()
+  // The order of branches only matters once a port leads to more than one block.
+  const branches = new Set(edges.map((e) => `${e.source} ${e.sourceHandle}`)).size < edges.length
+  const { theme = 'system', setTheme } = useTheme()
+  const lang = useLang((s) => s.lang)
+  const [renaming, setRenaming] = useState(false)
+  const file = useRef<HTMLInputElement>(null)
+  return (
+    <header className="col-span-full flex flex-wrap items-center gap-2 border-b bg-background px-3 py-2">
+      <h1 className="mr-2 flex items-center gap-2 text-[15px] font-semibold"><Logo className="size-6" />Flowprobe</h1>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild><Button type="button" variant="outline">{t('Collection')}<ChevronDownIcon /></Button></DropdownMenuTrigger>
+        <DropdownMenuContent align="start" className="w-44">
+          <DropdownMenuItem onSelect={newCollection}>{t('New collection')}</DropdownMenuItem>
+          <DropdownMenuItem disabled={!id} onSelect={() => setRenaming(true)}>{t('Rename')}</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem onSelect={() => file.current?.click()}>{t('Open flow file')}</DropdownMenuItem>
+          <DropdownMenuItem disabled={!id} onSelect={() => exportFile(id)}>{t('Export flow file')}</DropdownMenuItem>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem variant="destructive" disabled={!id} onSelect={() => deleteCollection({ id, name })}>{t('Delete collection')}</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
+      <input ref={file} type="file" accept=".json" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void attempt(async () => { const text = await f.text(); await addFlow(() => api.importFlow(text)) }) }} />
+      <span className={cn('text-xs text-muted-foreground max-[1100px]:hidden', saving === 'error' && 'text-destructive')}>{id && t(SAVING[saving])}</span>
+      <span className="flex-1" />
+      {branches && <IconChoice label={t('Branches')} value={parallel ? 'parallel' : 'order'} options={BRANCHES.map((o) => ({ ...o, text: t(o.text), hint: t(o.hint) }))} onChange={(v) => useStore.setState({ parallel: v === 'parallel' })} />}
+      <IconChoice<string> label={t('Theme')} value={theme} options={THEMES.map((o) => ({ ...o, text: t(o.text) }))} onChange={setTheme} />
+      <IconChoice<Lang> label={t('Language')} icon={LanguagesIcon} value={lang} options={[{ value: 'en', text: 'English' }, { value: 'km', text: 'ខ្មែរ' }]} onChange={setLang} />
+      {running
+        ? <Button type="button" onClick={() => running.abort()}><SquareIcon className="fill-current" />{t('Stop')}</Button>
+        : <Button type="button" title="Ctrl+Enter" disabled={!id} onClick={() => void run()}><PlayIcon className="fill-current" />{t('Run flow')}</Button>}
+      {renaming && <RenameCollection flow={{ id, name }} onClose={() => setRenaming(false)} />}
+    </header>
+  )
+}
+
+function RunLog() {
+  const { steps, summary, viewing, runId, running, nodes } = useStore()
+  const [open, setOpen] = useState(true)
+  if (!steps.length && !summary) return null
+  const count = (status: Step['status']) => steps.filter((s) => s.status === status).length
+  const total = nodes.filter((n) => n.type !== 'start').length
+  const reached = new Set(steps.map((s) => s.nodeId)).size
+  const [label, color] = STATUS[running ? 'running' : (summary?.status ?? 'passed')]
+  const pick = (s: Step) => {
+    if (nodes.some((n) => n.id === s.nodeId)) useStore.setState({ selected: s.nodeId, nodes: nodes.map((n) => ({ ...n, selected: n.id === s.nodeId })) })
+  }
+  return (
+    <section aria-label={t('Run results')} data-testid="log" className="row-start-5 flex max-h-[230px] min-h-0 flex-col border-t bg-background min-[761px]:col-start-2 min-[761px]:row-start-4">
+      <header className="flex flex-wrap items-center gap-2.5 px-2.5 py-1">
+        <Button type="button" variant="ghost" size="sm" aria-expanded={open} className="aria-expanded:bg-transparent" onClick={() => setOpen(!open)}><ChevronRightIcon className={cn(open && 'rotate-90')} /><b className={cn('font-semibold', color)}>{t(label)}</b></Button>
+        <span>{[count('fail') && t('%n failed', { n: count('fail') }), t('%n passed', { n: count('success') }), !viewing && reached < total && t('%n not reached', { n: total - reached })].filter(Boolean).join(', ')}{summary && !running ? ` · ${ms(summary.durationMs)}` : ''}</span>
+        {viewing && <span className="text-muted-foreground">{t('From %date', { date: dateTime(viewing.startedAt) })}</span>}
+        <span className="flex-1" />
+        {runId && !running && <span className="flex items-center">{t('Report:')}{(['html', 'junit', 'json'] as const).map((f) => <Button key={f} asChild variant="link" size="sm" className="px-1.5 text-foreground"><a href={`/api/runs/${runId}/report?format=${f}`}>{{ html: 'HTML', junit: 'JUnit', json: 'JSON' }[f]}</a></Button>)}</span>}
+        {!running && <IconButton icon={XIcon} label={t('Clear results')} onClick={closeRun} />}
+      </header>
+      {open && <>
+        {summary?.error && <div className="px-3.5 pb-2"><Problem>{summary.error}</Problem></div>}
+        <ol className="overflow-y-auto border-t py-0.5">{steps.map((s) => (
+          <li key={s.id}>
+            <button type="button" className="grid w-full grid-cols-[14px_minmax(120px,auto)_minmax(0,1fr)_36px_70px] gap-1.5 px-3.5 py-1 text-left tabular-nums outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" onClick={() => pick(s)}>
+              <b className={{ running: 'text-primary', fail: 'text-destructive', success: 'text-success' }[s.status]}>{{ running: '•', fail: '✗', success: '✓' }[s.status]}</b>
+              <span>{s.name}{s.iteration ? ` [${s.iteration}]` : ''}</span>
+              <span className={cn('truncate', s.status === 'fail' ? 'text-destructive' : 'text-muted-foreground')}>{s.error ?? s.checks?.find((c) => !c.ok)?.label ?? s.detail ?? ''}</span>
+              <span>{s.response?.status ?? ''}</span><span className="text-right">{s.status === 'running' ? '' : ms(s.durationMs)}</span>
+            </button>
+          </li>
+        ))}</ol>
+      </>}
+    </section>
+  )
+}

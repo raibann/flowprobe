@@ -1,0 +1,151 @@
+import { PlusIcon, XIcon, type LucideIcon } from 'lucide-react'
+import { useId, type ComponentProps, type ReactNode } from 'react'
+import { create } from 'zustand'
+import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
+import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
+import { Input } from '@/components/ui/input'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
+import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
+import { cn } from '@/lib/utils'
+import type { FormField, KV } from '../shared/types.ts'
+import { errorMessage, kv } from '../shared/util.ts'
+import { t, useLang } from './i18n.ts'
+import { notify } from './store.ts'
+
+/* App-specific pieces built from the shadcn components in components/ui. */
+
+export const STATUS = { passed: ['Passed', 'text-success'], failed: ['Failed', 'text-destructive'], stopped: ['Stopped', 'text-foreground'], running: ['Running', 'text-primary'] } as const
+export const ms = (n: number) => (n < 1000 ? `${n} ms` : `${(n / 1000).toFixed(n < 10_000 ? 2 : 1)} s`)
+export const mono = 'font-mono text-xs md:text-xs'
+
+export const IconButton = ({ icon: Icon, label, ...rest }: { icon: LucideIcon; label: string } & ComponentProps<typeof Button>) => (
+  <Tooltip>
+    <TooltipTrigger asChild>
+      <Button type="button" variant="ghost" size="icon-sm" aria-label={label} className="text-muted-foreground" {...rest}><Icon /></Button>
+    </TooltipTrigger>
+    <TooltipContent>{label}</TooltipContent>
+  </Tooltip>
+)
+
+export const AddButton = ({ children, ...rest }: ComponentProps<typeof Button>) => (
+  <Button type="button" variant="ghost" size="sm" className="self-start text-muted-foreground" {...rest}><PlusIcon />{children}</Button>
+)
+
+export function Choice<T extends string>({ value, onChange, options, label, className, id, size }: {
+  value: T; onChange: (v: T) => void; options: readonly (readonly [T, string])[]; label?: string; className?: string; id?: string; size?: 'sm' | 'default'
+}) {
+  return (
+    <Select value={value} onValueChange={(v) => onChange(v as T)}>
+      <SelectTrigger id={id} aria-label={label} size={size} className={className}><SelectValue /></SelectTrigger>
+      <SelectContent position="popper">{options.map(([v, text]) => <SelectItem key={v} value={v}>{text}</SelectItem>)}</SelectContent>
+    </Select>
+  )
+}
+
+type IconOption<T extends string> = { value: T; text: string; icon?: LucideIcon; hint?: string }
+/** A setting shown as the icon of its current value. The menu names every option. */
+export function IconChoice<T extends string>({ value, onChange, options, label, icon }: { value: T; onChange: (v: T) => void; options: readonly IconOption<T>[]; label: string; icon?: LucideIcon }) {
+  const current = options.find((o) => o.value === value) ?? options[0]!
+  const TriggerIcon = icon ?? current.icon!
+  const name = `${label}: ${current.text}`
+  return (
+    <DropdownMenu>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild><Button type="button" variant="outline" size="icon" aria-label={name}><TriggerIcon /></Button></DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent>{name}</TooltipContent>
+      </Tooltip>
+      <DropdownMenuContent align="end" className="w-auto max-w-72">
+        <DropdownMenuRadioGroup value={value} onValueChange={(v) => onChange(v as T)}>
+          {options.map(({ value: v, text, icon: Icon, hint }) => (
+            <DropdownMenuRadioItem key={v} value={v} className={cn(hint && 'items-start')}>
+              {Icon && <Icon className={cn(hint && 'mt-0.5')} />}<span>{text}{hint && <small className="block text-xs text-muted-foreground">{hint}</small>}</span>
+            </DropdownMenuRadioItem>
+          ))}
+        </DropdownMenuRadioGroup>
+      </DropdownMenuContent>
+    </DropdownMenu>
+  )
+}
+
+export function Labeled({ label, hint, children }: { label: string; hint?: string; children: (id: string) => ReactNode }) {
+  const id = useId()
+  return <Field className="gap-1.5"><FieldLabel htmlFor={id}>{label}</FieldLabel>{children(id)}{hint && <FieldDescription className="text-xs">{hint}</FieldDescription>}</Field>
+}
+
+const METHOD: Record<string, string> = { GET: 'text-success', POST: 'text-method-post', PUT: 'text-method-put', PATCH: 'text-method-put', DELETE: 'text-destructive' }
+export const methodColor = (m: string) => METHOD[m] ?? 'text-muted-foreground'
+export const Method = ({ name, className }: { name: string; className?: string }) => <b className={cn('font-mono text-[11px] font-semibold', methodColor(name), className)}>{name}</b>
+export const Note = ({ children }: { children: ReactNode }) => <p className="text-sm text-muted-foreground">{children}</p>
+export const Problem = ({ children }: { children: ReactNode }) => <p role="alert" className="text-sm wrap-anywhere text-destructive">{children}</p>
+export const Heading = ({ children }: { children: ReactNode }) => <h3 className="text-sm font-semibold">{children}</h3>
+export const Code = ({ children }: { children: ReactNode }) => <pre className="max-h-[420px] overflow-auto rounded-md bg-canvas p-2.5 font-mono text-xs whitespace-pre-wrap wrap-anywhere">{children}</pre>
+
+type Question = { title: string; body: string; action: string }
+const useQuestion = create<{ open: boolean; ask: Question; answer: (yes: boolean) => void }>(() => ({ open: false, ask: { title: '', body: '', action: '' }, answer: () => {} }))
+/** Asks before a destructive action. Resolves to false when dismissed. */
+export const confirmAction = (ask: Question) =>
+  new Promise<boolean>((resolve) => useQuestion.setState({ open: true, ask, answer: (yes) => { useQuestion.setState({ open: false }); resolve(yes) } }))
+
+export function ConfirmHost() {
+  useLang()
+  const { open, ask, answer } = useQuestion()
+  return (
+    <AlertDialog open={open} onOpenChange={(next) => { if (!next) answer(false) }}>
+      <AlertDialogContent>
+        <AlertDialogHeader><AlertDialogTitle>{ask.title}</AlertDialogTitle><AlertDialogDescription>{ask.body}</AlertDialogDescription></AlertDialogHeader>
+        <AlertDialogFooter><AlertDialogCancel>{t('Cancel')}</AlertDialogCancel><AlertDialogAction variant="destructive" onClick={() => answer(true)}>{ask.action}</AlertDialogAction></AlertDialogFooter>
+      </AlertDialogContent>
+    </AlertDialog>
+  )
+}
+
+const MAX_FILE = 5 * 1024 * 1024
+async function readFile(f: File): Promise<FormField['file']> {
+  if (f.size > MAX_FILE) throw new Error(t('%name is larger than 5 MB.', { name: f.name }))
+  const url = await new Promise<string>((ok, fail) => {
+    const r = new FileReader()
+    r.onload = () => ok(String(r.result))
+    r.onerror = () => fail(new Error(t('%name could not be read.', { name: f.name })))
+    r.readAsDataURL(f)
+  })
+  return { name: f.name, type: f.type || 'application/octet-stream', base64: url.slice(url.indexOf(',') + 1) }
+}
+
+export function KVEditor<T extends FormField | KV>({ rows, onChange, noun, files }: { rows: T[]; onChange: (rows: T[]) => void; noun: 'parameter' | 'header' | 'field'; files?: boolean }) {
+  const word = t(noun)
+  const edit = (i: number, change: Partial<FormField>) => onChange(rows.map((r, j) => (j === i ? { ...r, ...change } : r)))
+  return (
+    <div className="flex flex-col gap-1">
+      {rows.map((r, i) => {
+        const file = (r as FormField).file
+        return (
+          <div className="flex items-center gap-1" key={r.id}>
+            <Checkbox className="mr-1" checked={r.enabled} aria-label={t('Send %name', { name: r.key || word })} onCheckedChange={(v) => edit(i, { enabled: v === true })} />
+            <Input className={cn(mono, 'w-0 flex-1')} value={r.key} placeholder={t('Name')} aria-label={t('%noun name', { noun: word })} onChange={(e) => edit(i, { key: e.target.value })} />
+            {file
+              ? <Button type="button" variant="outline" className="w-0 flex-1 justify-between font-mono text-xs" title={t('Remove file')} onClick={() => edit(i, { file: undefined })}><span className="truncate">{file.name}</span><XIcon /></Button>
+              : <Input className={cn(mono, 'w-0 flex-1')} value={r.value} placeholder={t('Value')} aria-label={t('%noun value', { noun: word })} onChange={(e) => edit(i, { value: e.target.value })} />}
+            {files && !file && (
+              <Button asChild variant="outline" className="focus-within:ring-3 focus-within:ring-ring/50">
+                <label>{t('File')}
+                  <input className="sr-only" type="file" onChange={async (e) => {
+                    const f = e.target.files?.[0]
+                    if (!f) return
+                    try { edit(i, { file: await readFile(f) }) } catch (err) { notify(errorMessage(err), true) }
+                  }} />
+                </label>
+              </Button>
+            )}
+            <IconButton icon={XIcon} label={t('Remove %name', { name: r.key || word })} onClick={() => onChange(rows.filter((_, j) => j !== i))} />
+          </div>
+        )
+      })}
+      <AddButton onClick={() => onChange([...rows, kv('') as T])}>{t('Add %noun', { noun: word })}</AddButton>
+    </div>
+  )
+}

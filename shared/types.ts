@@ -1,0 +1,102 @@
+export type KV = { id: string; key: string; value: string; enabled: boolean }
+export type FormField = KV & { file?: { name: string; type: string; base64: string } }
+export type BodyMode = 'none' | 'json' | 'text' | 'urlencoded' | 'form'
+export type Body = { mode: BodyMode; text: string; fields: FormField[] }
+export type RequestSpec = { method: string; url: string; query: KV[]; headers: KV[]; body: Body }
+
+export type CheckSource = 'status' | 'time' | 'body' | 'header'
+export type Op = 'eq' | 'neq' | 'contains' | 'exists' | 'missing' | 'lt' | 'gt' | 'matches'
+export type Check = { id: string; source: CheckSource; path: string; op: Op; value: string }
+export type Save = { id: string; variable: string; source: 'body' | 'header' | 'status'; path: string }
+
+export type StartData = { kind: 'start' }
+export type RequestData = {
+  kind: 'request'
+  name: string
+  request: RequestSpec
+  checks: Check[]
+  saves: Save[]
+  timeoutMs: number
+  /** Link to the imported endpoint, used when its collection is synced. */
+  ref?: { collectionId: string; opKey: string; address?: string }
+  /** The imported version this block was last merged with. */
+  base?: RequestSpec
+  /** The endpoint no longer exists in its collection. */
+  missing?: boolean
+}
+export type ConditionData = { kind: 'condition'; name: string; left: string; op: Op; right: string }
+export type LoopData = { kind: 'loop'; name: string; mode: 'count' | 'list'; source: string; item: string }
+export type DelayData = { kind: 'delay'; name: string; ms: string }
+export type NodeData = StartData | RequestData | ConditionData | LoopData | DelayData
+
+export type FlowNode = { id: string; type: NodeData['kind']; position: { x: number; y: number }; data: NodeData }
+export type FlowEdge = { id: string; source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }
+export type Variable = { id: string; key: string; value: string; secret: boolean }
+export type FlowDoc = { nodes: FlowNode[]; edges: FlowEdge[]; variables: Variable[]; parallel: boolean }
+export type Flow = { id: string; name: string; doc: FlowDoc }
+/** A collection as listed. It owns exactly one flow, whose id and name stand for both. Nested folders are written "Orders / Admin". */
+export type FlowInfo = { id: string; collectionId: string; name: string; folder: string; lastRun: RunStatus | null }
+
+export type SentRequest = { method: string; url: string; headers: [string, string][]; body?: string }
+export type ResponseData = {
+  status: number
+  statusText: string
+  headers: [string, string][]
+  body: string
+  /** Set for binary responses; `body` is then empty. */
+  base64?: string
+  size: number
+}
+export type CheckResult = { label: string; ok: boolean; actual: string }
+export type Step = {
+  id: string
+  nodeId: string
+  name: string
+  kind: NodeData['kind']
+  iteration?: string
+  status: 'running' | 'success' | 'fail'
+  /** Output port the run followed. */
+  port?: string
+  durationMs: number
+  request?: SentRequest
+  response?: ResponseData
+  checks?: CheckResult[]
+  saved?: Record<string, unknown>
+  detail?: string
+  error?: string
+}
+export type RunStatus = 'passed' | 'failed' | 'stopped'
+export type RunResult = {
+  status: RunStatus
+  error?: string
+  startedAt: string
+  durationMs: number
+  steps: Step[]
+  variables: Record<string, unknown>
+}
+export type RunEvent = { type: 'step'; step: Step } | { type: 'end'; result: RunResult; runId?: string }
+
+export type PreparedRequest = {
+  method: string
+  url: string
+  headers: [string, string][]
+  body?: { type: 'text'; text: string } | { type: 'form'; fields: { key: string; value: string; file?: FormField['file'] }[] }
+  timeoutMs: number
+}
+export type Sender = (req: PreparedRequest, signal: AbortSignal) => Promise<ResponseData>
+
+/** The flags mark changes made in the sidebar, which a sync must keep. `own` is a copy that no spec contains. */
+export type ImportedOp = { opKey: string; name: string; folder: string; request: RequestSpec; renamed?: boolean; moved?: boolean; own?: boolean }
+export type ImportedCollection = {
+  name: string
+  kind: 'openapi' | 'postman'
+  variables: { key: string; value: string }[]
+  ops: ImportedOp[]
+  /** Kept so they can be restored, and stay away after a sync. */
+  deleted?: ImportedOp[]
+  warnings: string[]
+}
+export type Collection = ImportedCollection & { id: string; sourceUrl: string | null; updatedAt: string }
+export type OpChange = { opKey: string; name: string; method: string; changes: string[]; usedIn: string[] }
+export type SyncPreview = { name: string; added: OpChange[]; changed: OpChange[]; removed: OpChange[]; unchanged: number; warnings: string[] }
+export type RunSummary = { id: string; flowId: string; flowName: string; status: RunStatus; startedAt: string; durationMs: number; trigger: 'app' | 'cli' }

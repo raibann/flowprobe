@@ -1,0 +1,172 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+@theme inline {
+    --font-heading: var(--font-sans);
+    --font-sans: 'IBM Plex Sans', 'Noto Sans Khmer', sans-serif;
+    --font-mono: 'IBM Plex Mono', 'Noto Sans Khmer', monospace;
+    --color-canvas: var(--canvas);
+    --color-success: var(--success);
+    --color-method-post: var(--method-post);
+    --color-method-put: var(--method-put);
+    --color-sidebar-ring: var(--sidebar-ring);
+    --color-sidebar-border: var(--sidebar-border);
+    --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+    --color-sidebar-accent: var(--sidebar-accent);
+    --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+    --color-sidebar-primary: var(--sidebar-primary);
+    --color-sidebar-foreground: var(--sidebar-foreground);
+    --color-sidebar: var(--sidebar);
+    --color-chart-5: var(--chart-5);
+    --color-chart-4: var(--chart-4);
+    --color-chart-3: var(--chart-3);
+    --color-chart-2: var(--chart-2);
+    --color-chart-1: var(--chart-1);
+    --color-ring: var(--ring);
+    --color-input: var(--input);
+    --color-border: var(--border);
+    --color-destructive: var(--destructive);
+    --color-accent-foreground: var(--accent-foreground);
+    --color-accent: var(--accent);
+    --color-muted-foreground: var(--muted-foreground);
+    --color-muted: var(--muted);
+    --color-secondary-foreground: var(--secondary-foreground);
+    --color-secondary: var(--secondary);
+    --color-primary-foreground: var(--primary-foreground);
+    --color-primary: var(--primary);
+    --color-popover-foreground: var(--popover-foreground);
+    --color-popover: var(--popover);
+    --color-card-foreground: var(--card-foreground);
+    --color-card: var(--card);
+    --color-foreground: var(--foreground);
+    --color-background: var(--background);
+    --radius-sm: calc(var(--radius) * 0.6);
+    --radius-md: calc(var(--radius) * 0.8);
+    --radius-lg: var(--radius);
+    --radius-xl: calc(var(--radius) * 1.4);
+    --radius-2xl: calc(var(--radius) * 1.8);
+    --radius-3xl: calc(var(--radius) * 2.2);
+    --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+    --background: #fafafa;
+    --foreground: #1d2021;
+    --card: #ffffff;
+    --card-foreground: #1d2021;
+    --popover: #ffffff;
+    --popover-foreground: #1d2021;
+    --primary: #1d5fd6;
+    --primary-foreground: #ffffff;
+    --secondary: #f0f1f1;
+    --secondary-foreground: #1d2021;
+    --muted: #f0f1f1;
+    --muted-foreground: #606666;
+    --accent: #f0f1f1;
+    --accent-foreground: #1d2021;
+    --destructive: #c62a2f;
+    --border: #d5d7d7;
+    --input: #d5d7d7;
+    --ring: #1d5fd6;
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --radius: 0.5rem;
+    --sidebar: oklch(0.985 0 0);
+    --sidebar-foreground: oklch(0.145 0 0);
+    --sidebar-primary: oklch(0.205 0 0);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.97 0 0);
+    --sidebar-accent-foreground: oklch(0.205 0 0);
+    --sidebar-border: oklch(0.922 0 0);
+    --sidebar-ring: oklch(0.708 0 0);
+    --canvas: #eceded;
+    --canvas-dot: #aeb4b4;
+    --edge: #8b9292;
+    --success: #18794e;
+    --method-post: #8f5b00;
+    --method-put: #6d3fc4;
+}
+
+.dark {
+    --background: #1a1b1b;
+    --foreground: #ebeded;
+    --card: #212222;
+    --card-foreground: #ebeded;
+    --popover: #212222;
+    --popover-foreground: #ebeded;
+    --primary: #5b9dff;
+    --primary-foreground: #04142b;
+    --secondary: #2b2d2d;
+    --secondary-foreground: #ebeded;
+    --muted: #2b2d2d;
+    --muted-foreground: #a0a6a6;
+    --accent: #2b2d2d;
+    --accent-foreground: #ebeded;
+    --destructive: #ff8078;
+    --border: #373a3a;
+    --input: #434747;
+    --ring: #5b9dff;
+    --chart-1: oklch(0.87 0 0);
+    --chart-2: oklch(0.556 0 0);
+    --chart-3: oklch(0.439 0 0);
+    --chart-4: oklch(0.371 0 0);
+    --chart-5: oklch(0.269 0 0);
+    --sidebar: oklch(0.205 0 0);
+    --sidebar-foreground: oklch(0.985 0 0);
+    --sidebar-primary: oklch(0.488 0.243 264.376);
+    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-accent: oklch(0.269 0 0);
+    --sidebar-accent-foreground: oklch(0.985 0 0);
+    --sidebar-border: oklch(1 0 0 / 10%);
+    --sidebar-ring: oklch(0.556 0 0);
+    --canvas: #121313;
+    --canvas-dot: #4a4f4f;
+    --edge: #6d7474;
+    --success: #5dcb92;
+    --method-post: #f0b849;
+    --method-put: #b9a0f7;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+    }
+  body {
+    @apply bg-background text-foreground;
+    }
+  button:not(:disabled), [role="button"]:not(:disabled) {
+    cursor: pointer;
+    }
+  * { scrollbar-width: thin; }
+  html {
+    @apply font-sans;
+    }
+}
+
+/* React Flow has no shadcn equivalent, so the canvas is themed here. */
+.react-flow {
+  color-scheme: inherit;
+  --xy-background-color: var(--canvas);
+  --xy-background-pattern-color: var(--canvas-dot);
+  --xy-edge-stroke: var(--edge);
+  --xy-edge-stroke-width: 1.5;
+  --xy-edge-stroke-selected: var(--primary);
+  --xy-connectionline-stroke: var(--primary);
+  --xy-attribution-background-color: transparent;
+}
+.react-flow__edge.taken .react-flow__edge-path { stroke: var(--success); stroke-width: 2; }
+.react-flow__edge.taken.fail .react-flow__edge-path { stroke: var(--destructive); }
+.react-flow__edge.selected .react-flow__edge-path { stroke: var(--primary); }
+.react-flow__handle { width: 8px; height: 14px; border-radius: 2px; background: var(--edge); border: 2px solid var(--card); }
+/* A larger invisible target makes the small ports easy to grab. */
+.react-flow__handle::after { content: ''; position: absolute; inset: -8px; }
+.react-flow__handle:hover, .react-flow__handle.connectingfrom { background: var(--primary); }
+
+/* Khmer stacks marks above and below the line, so it needs more height than Latin text. */
+:root:lang(km) { --text-xs--line-height: 1.75; --text-sm--line-height: 1.75; }

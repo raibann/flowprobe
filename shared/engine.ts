@@ -1,0 +1,273 @@
+import type { Check, CheckResult, FlowDoc, FlowNode, Op, PreparedRequest, RequestData, ResponseData, RunEvent, RunResult, Sender, Step } from './types.ts'
+import { evaluate, render, renderJson, type Vars } from './template.ts'
+import { display, errorMessage, getPath, uid } from './util.ts'
+
+const MAX_LOOP = 1000
+
+export type RunOptions = {
+  doc: FlowDoc
+  send: Sender
+  emit?: (e: RunEvent) => void
+  signal?: AbortSignal
+  /** Overrides the flow's starting variables. */
+  vars?: Vars
+  /** Run just this block. */
+  only?: string
+}
+
+export function compare(op: Op, actual: unknown, expected: string): boolean {
+  if (op === 'exists') return actual !== undefined && actual !== null
+  if (op === 'missing') return actual === undefined || actual === null
+  if (op === 'neq') return !compare('eq', actual, expected)
+  if (actual === undefined) return false
+  if (op === 'eq') return display(actual) === expected
+  if (op === 'contains') {
+    return Array.isArray(actual) ? actual.some((v) => display(v) === expected) : display(actual).includes(expected)
+  }
+  if (op === 'matches') return new RegExp(expected).test(display(actual))
+  const a = Number(actual)
+  const b = Number(expected)
+  if (expected.trim() === '' || Number.isNaN(a) || Number.isNaN(b)) return false
+  return op === 'lt' ? a < b : a > b
+}
+
+const OP_LABEL: Record<Op, string> = {
+  eq: 'equals', neq: 'does not equal', contains: 'contains', exists: 'exists', missing: 'is missing',
+  lt: 'is less than', gt: 'is greater than', matches: 'matches',
+}
+
+export function prepare(data: RequestData, vars: Vars): PreparedRequest {
+  const r = data.request
+  const on = <T extends { enabled: boolean; key: string }>(list: T[]) => list.filter((f) => f.enabled && f.key)
+  const raw = render(r.url, vars).trim()
+  let url: URL
+  try {
+    url = new URL(raw)
+  } catch {
+    throw new Error(`"${raw}" is not a full URL. It should start with http:// or https://.`)
+  }
+  if (!/^https?:$/.test(url.protocol)) throw new Error(`Only http and https URLs can be sent, not ${url.protocol}`)
+  for (const q of on(r.query)) url.searchParams.append(render(q.key, vars), render(q.value, vars))
+  const headers = on(r.headers).map((h): [string, string] => [render(h.key, vars), render(h.value, vars)])
+  const defaultType = (t: string) => {
+    if (!headers.some(([k]) => k.toLowerCase() === 'content-type')) headers.push(['Content-Type', t])
+  }
+  let body: PreparedRequest['body']
+  if (r.body.mode === 'json') {
+    body = { type: 'text', text: renderJson(r.body.text, vars) }
+    defaultType('application/json')
+  } else if (r.body.mode === 'text') {
+    body = { type: 'text', text: r.body.text.replace(/\{\{[^{}]+\}\}/g, (m) => render(m, vars)) }
+    defaultType('text/plain')
+  } else if (r.body.mode === 'urlencoded') {
+    body = { type: 'text', text: new URLSearchParams(on(r.body.fields).map((f) => [render(f.key, vars), render(f.value, vars)])).toString() }
+    defaultType('application/x-www-form-urlencoded')
+  } else if (r.body.mode === 'form') {
+    body = { type: 'form', fields: on(r.body.fields).map((f) => ({ key: render(f.key, vars), value: render(f.value, vars), file: f.file })) }
+  }
+  return { method: r.method, url: url.href, headers, body, timeoutMs: data.timeoutMs }
+}
+
+function parseBody(res: ResponseData): unknown {
+  try {
+    return JSON.parse(res.body)
+  } catch {
+    return undefined
+  }
+}
+
+const header = (res: ResponseData, name: string) => res.headers.find(([k]) => k.toLowerCase() === name.trim().toLowerCase())?.[1]
+
+function runCheck(c: Check, res: ResponseData, json: unknown, ms: number, vars: Vars): CheckResult {
+  const expected = render(c.value, vars)
+  const actual =
+    c.source === 'status' ? res.status
+    : c.source === 'time' ? ms
+    : c.source === 'header' ? header(res, c.path)
+    : c.path.trim() ? getPath(json, c.path) : (json ?? res.body)
+  const subject = c.source === 'time' ? 'Response time (ms)' : c.source === 'status' ? 'Status' : c.source === 'header' ? `Header ${c.path}` : c.path || 'Body'
+  const needsValue = c.op !== 'exists' && c.op !== 'missing'
+  return { label: `${subject} ${OP_LABEL[c.op]}${needsValue ? ` ${expected}` : ''}`, ok: compare(c.op, actual, expected), actual: display(actual) }
+}
+
+function findCycle(doc: FlowDoc): FlowNode | undefined {
+  const state = new Map<string, 1 | 2>()
+  const visit = (id: string): string | undefined => {
+    if (state.get(id) === 1) return id
+    if (state.get(id) === 2) return undefined
+    state.set(id, 1)
+    for (const e of doc.edges) if (e.source === id) {
+      const hit = visit(e.target)
+      if (hit) return hit
+    }
+    state.set(id, 2)
+    return undefined
+  }
+  for (const n of doc.nodes) {
+    const hit = visit(n.id)
+    if (hit) return doc.nodes.find((x) => x.id === hit)
+  }
+  return undefined
+}
+
+const wait = (ms: number, signal: AbortSignal) =>
+  new Promise<void>((resolve, reject) => {
+    const stop = () => { clearTimeout(t); reject(signal.reason) }
+    const t = setTimeout(() => { signal.removeEventListener('abort', stop); resolve() }, ms)
+    signal.addEventListener('abort', stop, { once: true })
+  })
+
+export async function runFlow({ doc, send, emit = () => {}, signal = new AbortController().signal, vars: overrides = {}, only }: RunOptions): Promise<RunResult> {
+  const startedAt = new Date()
+  const t0 = performance.now()
+  const steps: Step[] = []
+  const nodes = new Map(doc.nodes.map((n) => [n.id, n]))
+  const globals: Vars = Object.fromEntries(doc.variables.filter((v) => v.key && v.value !== '').map((v) => [v.key, v.value]))
+  Object.assign(globals, overrides)
+
+  type Scope = { locals: Vars; seen: Set<string>; iteration?: string }
+  const varsFor = (s: Scope): Vars => ({ ...globals, ...s.locals })
+
+  async function follow(id: string, port: string, scope: Scope): Promise<void> {
+    if (only) return
+    const next = doc.edges
+      .filter((e) => e.source === id && (e.sourceHandle ?? 'out') === port)
+      .map((e) => nodes.get(e.target))
+      .filter((n) => n !== undefined)
+      .sort((a, b) => a.position.y - b.position.y || a.position.x - b.position.x)
+    if (doc.parallel) await Promise.all(next.map((n) => runNode(n, scope)))
+    else for (const n of next) await runNode(n, scope)
+  }
+
+  async function runNode(node: FlowNode, scope: Scope): Promise<void> {
+    if (signal.aborted || scope.seen.has(node.id)) return
+    scope.seen.add(node.id)
+    const data = node.data
+    if (data.kind === 'start') return follow(node.id, 'out', scope)
+
+    const step: Step = { id: uid(), nodeId: node.id, name: data.name, kind: data.kind, iteration: scope.iteration, status: 'running', durationMs: 0 }
+    steps.push(step)
+    emit({ type: 'step', step: { ...step } })
+    const begun = performance.now()
+    const finish = (status: 'success' | 'fail', port?: string) => {
+      step.status = status
+      step.port = port
+      step.durationMs = Math.round(performance.now() - begun)
+      emit({ type: 'step', step: { ...step } })
+    }
+
+    let port: string
+    let items: unknown[] | undefined
+    try {
+      const vars = varsFor(scope)
+      if (data.kind === 'request') {
+        await runRequest(data, step, vars)
+        port = step.error || step.checks?.some((c) => !c.ok) ? 'fail' : 'success'
+      } else if (data.kind === 'delay') {
+        const ms = Number(render(data.ms, vars))
+        if (!(ms >= 0 && ms <= 3_600_000)) throw new Error('The delay must be a number of milliseconds, up to one hour.')
+        step.detail = `Waited ${ms} ms`
+        await wait(ms, signal)
+        port = 'done'
+      } else if (data.kind === 'condition') {
+        // A missing value is a valid thing to test for, so it is not an error here.
+        let left: unknown
+        try { left = evaluate(data.left, vars) } catch (e) { if (data.op !== 'exists' && data.op !== 'missing') throw e }
+        const right = render(data.right, vars)
+        port = compare(data.op, left, right) ? 'true' : 'false'
+        step.detail = `${display(left)} ${OP_LABEL[data.op]}${data.op === 'exists' || data.op === 'missing' ? '' : ` ${right}`}: ${port}`
+      } else {
+        items = loopItems(data.mode, evaluate(data.source, vars))
+        step.detail = `${items.length} ${items.length === 1 ? 'iteration' : 'iterations'}`
+        port = 'done'
+      }
+    } catch (e) {
+      step.error = signal.aborted ? 'Stopped' : errorMessage(e)
+      finish('fail', data.kind === 'request' ? 'fail' : undefined)
+      if (data.kind === 'request' && !signal.aborted) await follow(node.id, 'fail', scope)
+      return
+    }
+    finish(port === 'fail' ? 'fail' : 'success', port)
+    if (items && data.kind === 'loop') {
+      for (let i = 0; i < items.length && !signal.aborted; i++) {
+        await follow(node.id, 'each', {
+          locals: { ...scope.locals, [data.item || 'item']: items[i], index: i },
+          seen: new Set([node.id]),
+          iteration: `${scope.iteration ? `${scope.iteration} › ` : ''}${i + 1}/${items.length}`,
+        })
+      }
+    }
+    if (!signal.aborted) await follow(node.id, port, scope)
+  }
+
+  async function runRequest(data: RequestData, step: Step, vars: Vars) {
+    if (data.missing) throw new Error('This endpoint was removed from its API spec. Open the block to keep it as a standalone request, or delete it.')
+    const req = prepare(data, vars)
+    step.request = {
+      method: req.method, url: req.url, headers: req.headers,
+      body: req.body?.type === 'text' ? req.body.text : req.body?.fields.map((f) => `${f.key}: ${f.file ? `[file ${f.file.name}]` : f.value}`).join('\n'),
+    }
+    const sent = performance.now()
+    const res = await send(req, signal)
+    const ms = Math.round(performance.now() - sent)
+    step.response = res
+    const json = parseBody(res)
+    step.checks = data.checks.map((c) => runCheck(c, res, json, ms, vars))
+    // Without an explicit status check, any 4xx or 5xx response counts as a failure.
+    if (!data.checks.some((c) => c.source === 'status')) {
+      step.checks.unshift({ label: 'Status is below 400', ok: res.status < 400, actual: String(res.status) })
+    }
+    if (step.checks.some((c) => !c.ok)) return
+    step.saved = {}
+    for (const s of data.saves) {
+      if (!s.variable) continue
+      const value = s.source === 'status' ? res.status : s.source === 'header' ? header(res, s.path) : s.path.trim() ? getPath(json, s.path) : (json ?? res.body)
+      if (value === undefined) {
+        step.error = `Could not save "${s.variable}": the response has no ${s.source === 'header' ? 'header' : 'field'} "${s.path}".`
+        return
+      }
+      globals[s.variable] = value
+      step.saved[s.variable] = value
+    }
+  }
+
+  let error: string | undefined
+  const root: Scope = { locals: {}, seen: new Set() }
+  const cycle = findCycle(doc)
+  if (only) {
+    const n = nodes.get(only)
+    if (n) await runNode(n, root)
+    else error = 'That block no longer exists.'
+  } else if (cycle) {
+    error = `"${cycle.data.kind === 'start' ? 'Start' : cycle.data.name}" is part of a circular connection. Use a Loop block to repeat requests.`
+  } else {
+    const start = doc.nodes.find((n) => n.type === 'start')
+    if (start) await runNode(start, root)
+    if (!steps.length && !signal.aborted) error = 'Nothing is connected to Start.'
+  }
+
+  const failed = error || steps.some((s) => s.status === 'fail')
+  const result: RunResult = {
+    status: signal.aborted ? 'stopped' : failed ? 'failed' : 'passed',
+    error, startedAt: startedAt.toISOString(), durationMs: Math.round(performance.now() - t0), steps, variables: globals,
+  }
+  return result
+}
+
+function loopItems(mode: 'count' | 'list', value: unknown): unknown[] {
+  let items: unknown
+  if (mode === 'count') {
+    const n = Number(value)
+    if (value === '' || !Number.isInteger(n) || n < 0) throw new Error('The repeat count must be a whole number.')
+    if (n > MAX_LOOP) throw new Error(`A loop can run at most ${MAX_LOOP} times.`)
+    items = Array.from({ length: n }, (_, i) => i + 1)
+  } else {
+    items = value
+    if (typeof value === 'string') {
+      try { items = JSON.parse(value) } catch { items = value.split(',').map((s) => s.trim()).filter(Boolean) }
+    }
+  }
+  if (!Array.isArray(items)) throw new Error('The loop needs a list, such as a saved array or "a, b, c".')
+  if (items.length > MAX_LOOP) throw new Error(`A loop can run at most ${MAX_LOOP} times.`)
+  return items
+}

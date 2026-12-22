@@ -1,0 +1,136 @@
+# Flowprobe
+
+A visual API flow tester that runs on your machine. Put requests on a canvas, connect them, and run the whole flow. Everything is stored in a local SQLite file.
+
+[របៀបប្រើប្រាស់ជាភាសាខ្មែរ](#khmer)
+
+## Start
+
+Needs Node 24 or later.
+
+```
+npm install
+npm start
+```
+
+Open http://localhost:4455. A demo flow with its own small API is ready to run. Use `npm run dev` while changing the code.
+
+## Collections and flows
+
+A collection holds the requests of one API and exactly one flow with the same name. Import a spec to create one, or start with an empty one. Click its name in the sidebar to open its flow in a tab.
+
+A flow can also use requests from other collections: drag them onto the canvas, or click them. Such a block names the collection it came from and keeps syncing with it. If the two APIs run at different addresses, the block gets its own address variable, such as `Auth_API_baseUrl`. Deleting a collection deletes its flow and run history, but blocks in other flows stay.
+
+Folders and requests have a **⋯** menu too: add to flow, rename, duplicate, move and delete. Syncing keeps these changes. Deleted requests can be brought back with **Restore deleted requests** in the collection's menu.
+
+A run continues when you switch to another tab, or close the tab. Up to five flows can run at once.
+
+## How flows run
+
+- Branches run from top to bottom: one finishes before the next starts, so later branches can use values saved by earlier ones. To start them all at once, choose **Parallel** with the branches button at the top right. The button appears once a port connects to two or more blocks.
+- A request follows **Success** when every check passes, otherwise **Fail**. Without a status check, any status of 400 or above fails.
+- Any failed block marks the run as failed, even if its Fail port is connected. To test for an expected error, add a status check such as "equals 401".
+- If two branches lead to the same block, it runs once, when the first branch reaches it.
+- Use variables as `{{name}}`. Set them under the `{ }` icon in the sidebar: ones that still need a value are red, and the lock marks a value as secret. Built in: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`.
+
+## Importing and syncing
+
+Import OpenAPI 3 or Swagger 2 (URL, file or pasted text), Postman collections (v2.0 or v2.1) or a cURL command. Syncing a collection shows a preview first. It then updates the linked blocks but keeps your saved variables, checks, edited values and connections. Blocks for removed endpoints stay, marked as removed.
+
+Postman scripts are not run. Recreate them as checks and saved variables.
+
+## Command line
+
+```
+node cli.ts list
+node cli.ts run "Demo: event registration" --report results.xml
+node cli.ts export "Demo: event registration" flow.json
+node cli.ts run --file flow.json --var baseUrl=https://staging.example.com
+```
+
+Reports can be `.json`, `.html` or `.xml` (JUnit). Exit codes: 0 passed, 1 failed, 2 could not run.
+
+Exported files leave out secret values. Supply them in CI with `--var` or an environment variable such as `FLOWPROBE_VAR_adminPassword`.
+
+## Data and security
+
+- The database is `data/flowprobe.db`. Change it with `FLOWPROBE_DB`, and the port with `PORT`.
+- Flow variables, including ones marked secret, are stored unencrypted in that file. Do not share or commit it.
+- Run history and reports mask secret variables, authorization headers, and fields named like tokens or passwords. Other personal data in responses is stored as it is.
+- The server only accepts connections from this computer and rejects requests from other websites.
+
+<a id="khmer"></a>
+
+## របៀបប្រើប្រាស់ (ភាសាខ្មែរ)
+
+Flowprobe គឺជាកម្មវិធីសម្រាប់តេស្ត API តាមរូបភាព ដែលដំណើរការលើកុំព្យូទ័ររបស់អ្នកផ្ទាល់។ អ្នកដាក់សំណើ (request) លើផ្ទាំងការងារ ភ្ជាប់វាជាមួយគ្នា រួចដំណើរការលំហូរ (flow) ទាំងមូលតែម្ដង។ ទិន្នន័យទាំងអស់រក្សាទុកក្នុងឯកសារ SQLite លើកុំព្យូទ័ររបស់អ្នក។
+
+![ផ្ទាំងការងាររបស់ Flowprobe បន្ទាប់ពីដំណើរការលំហូរ](docs/overview.png)
+
+### 1. ដំឡើង និងបើកកម្មវិធី
+
+ត្រូវការ Node 24 ឡើងទៅ។
+
+```
+npm install
+npm start
+```
+
+បន្ទាប់មកបើក http://localhost:4455 ក្នុង browser។ ពេលបើកលើកដំបូង មានលំហូរគំរូមួយសម្រាប់សាកល្បង។ ដើម្បីប្ដូរភាសា ចុចរូបតំណាងភាសានៅខាងស្ដាំផ្នែកលើ។
+
+### 2. បង្កើត ឬនាំចូលបណ្ដុំ
+
+បណ្ដុំ (collection) មួយផ្ទុកសំណើរបស់ API មួយ និងមានលំហូរតែមួយគត់។
+
+- ចុច **នាំចូល** ដើម្បីយកសំណើពី OpenAPI, Swagger ឬ Postman។ បញ្ចូល URL ជ្រើសរើសឯកសារ ឬបិទភ្ជាប់អត្ថបទ ចុច **មើលជាមុន** រួចចុច **នាំចូល**។ Postman ប្រើបានតែឯកសារ ឬអត្ថបទ។
+- ចុច **ថ្មី** ដើម្បីបង្កើតបណ្ដុំទទេ។
+
+![ផ្ទាំងនាំចូលសំណើ](docs/import.png)
+
+ចុច **⋯** ក្បែរបណ្ដុំ ថត ឬសំណើ ដើម្បីប្ដូរឈ្មោះ ចម្លង ផ្លាស់ទី ឬលុប។ សំណើដែលបានលុបអាចយកមកវិញបាន ដោយជ្រើសរើស **ស្ដារសំណើដែលបានលុប** ក្នុងម៉ឺនុយរបស់បណ្ដុំ។
+
+### 3. បង្កើតលំហូរ
+
+1. ចុចឈ្មោះបណ្ដុំ ដើម្បីបើកលំហូររបស់វាជាផ្ទាំង (tab)។
+2. ចុចសំណើ ឬអូសវាដាក់លើផ្ទាំងការងារ។ អ្នកក៏អាចប្រើសំណើពីបណ្ដុំផ្សេងបានដែរ។
+3. អូសខ្សែពី **ចាប់ផ្ដើម** ទៅសំណើទីមួយ រួចពី **ជោគជ័យ** ឬ **បរាជ័យ** ទៅប្លុកបន្ទាប់។
+4. ប្រើរបារខាងក្រោមដើម្បីបន្ថែម **លក្ខខណ្ឌ** **រង្វិលជុំ** **ពន្យារពេល** ឬ **បិទភ្ជាប់ cURL**។
+
+### 4. កំណត់អថេរ
+
+ចុចរូបតំណាង `{ }` ក្នុងរបារចំហៀង ដើម្បីបន្ថែមអថេរ ដូចជា `baseUrl`។ ប្រើវាក្នុងសំណើជា `{{baseUrl}}`។ អថេរដែលមិនទាន់មានតម្លៃបង្ហាញជាពណ៌ក្រហម។ ចុចរូបសោរ សម្រាប់ពាក្យសម្ងាត់ និង token ដើម្បីលាក់វាក្នុងប្រវត្តិ របាយការណ៍ និងឯកសារនាំចេញ។
+
+![ការកំណត់អថេរ](docs/variables.png)
+
+### 5. ត្រួតពិនិត្យ និងរក្សាទុកតម្លៃ
+
+ចុចប្លុកសំណើមួយ ដើម្បីបើកការកំណត់របស់វា៖
+
+- **សំណើ**៖ កែ method, URL, headers និង body។
+- **ត្រួតពិនិត្យ**៖ កំណត់លទ្ធផលដែលរំពឹងទុក ដូចជាលេខកូដស្ថានភាពស្មើនឹង 200។
+- **រក្សាទុក**៖ យកតម្លៃពីចម្លើយតប ដូចជា `accessToken` ទៅប្រើក្នុងប្លុកបន្ទាប់ជា `{{accessToken}}`។
+- **ចម្លើយតប**៖ មើលចម្លើយពី API។
+
+ចុច **ផ្ញើ** ដើម្បីសាកល្បងតែប្លុកនោះ។
+
+![ការរក្សាទុកតម្លៃពីចម្លើយតប](docs/request.png)
+
+### 6. ដំណើរការ និងមើលលទ្ធផល
+
+ចុច **ដំណើរការលំហូរ** ឬចុច Ctrl+Enter។ លទ្ធផលបង្ហាញនៅខាងក្រោម ហើយអ្នកអាចទាញយករបាយការណ៍ជា HTML, JUnit ឬ JSON។ ដំណើរការ 100 ចុងក្រោយរក្សាទុកក្នុង **ប្រវត្តិ**។
+
+ពេលចំណុចមួយភ្ជាប់ទៅប្លុកពីរ ឬច្រើន ប៊ូតុង **សាខា** បង្ហាញនៅខាងស្ដាំផ្នែកលើ។ ជ្រើសរើស **ពីលើចុះក្រោម** ដើម្បីដំណើរការម្ដងមួយសាខា ឬ **ស្របគ្នា** ដើម្បីចាប់ផ្ដើមព្រមគ្នា។
+
+### 7. ធ្វើសមកាលកម្ម ពេល API ផ្លាស់ប្ដូរ
+
+ចុច **⋯** ក្បែរឈ្មោះបណ្ដុំ រួចជ្រើសរើស **ធ្វើសមកាលកម្មជាមួយប្រភព**។ អ្នកនឹងឃើញអ្វីដែលបានផ្លាស់ប្ដូរជាមុនសិន។ អថេរ ការត្រួតពិនិត្យ តម្លៃដែលបានកែ និងការតភ្ជាប់របស់អ្នកនៅដដែល។
+
+> **ចំណាំ៖** ពាក្យសម្ងាត់រក្សាទុកក្នុង `data/flowprobe.db` ដោយមិនមានការអ៊ិនគ្រីប។ កុំចែករំលែកឯកសារនេះ។
+
+## Author
+
+Raibann
+
+## License
+
+[MIT](LICENSE)
