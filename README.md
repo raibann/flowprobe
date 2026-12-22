@@ -59,7 +59,7 @@ The buttons at the bottom left choose what dragging the empty canvas does. **Han
 - JSON bodies and responses are shown in color. **Format JSON** indents a body and keeps variables and long numbers exactly as written. A mistake is shown with its line number.
 - Any failed block marks the run as failed, even if its Fail port is connected. To test for an expected error, add a status check such as "equals 401".
 - If two branches lead to the same block, it runs once, when the first branch reaches it.
-- Use variables as `{{name}}`. Set them under the `{ }` icon in the sidebar: ones that still need a value are red, and the lock marks a value as secret. In every field they are pink, or red when nothing sets them. Built in: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`.
+- Use variables as `{{name}}`. Set them under the `{ }` icon in the sidebar: ones that still need a value are red, and the lock marks a value as secret. Type `{` in a field to pick one from a list: arrow keys and Enter, or a click. In every field they are pink, or red when nothing sets them. Built in: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`.
 
 ## Importing and syncing
 

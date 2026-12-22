@@ -83,3 +83,32 @@ export function providedVariables(doc: Pick<FlowDoc, 'nodes' | 'variables'>): Se
   }
   return names
 }
+
+/** `value` is what the flow starts with; `from` is the block that sets it during a run. */
+export type Suggestion = { name: string; value?: string; from?: string; builtIn?: boolean }
+export type OpenVariable = { start: number; end: number; query: string; single: boolean }
+
+/** The variable being typed at the caret: "{", "{{" or "{{na". `end` includes the rest of a variable that is already closed. */
+export function openVariable(text: string, caret: number): OpenVariable | null {
+  const m = text.slice(0, caret).match(/(\{\{?) *([^{}\s"',:]*)$/)
+  if (!m) return null
+  const rest = text.slice(caret).match(/^[^{}\s"',:]* *\}\}/)?.[0].length ?? 0
+  return { start: caret - m[0].length, end: caret + rest, query: m[2], single: m[1] === '{' }
+}
+
+/** Every variable the flow knows, also ones that are only used so far. Names starting with the query come first. */
+export function suggestVariables(doc: Pick<FlowDoc, 'nodes' | 'variables'>, query: string, editing?: string): Suggestion[] {
+  const all = new Map<string, Suggestion>()
+  const add = (s: Suggestion) => { if (s.name && !(all.get(s.name)?.value || all.get(s.name)?.from)) all.set(s.name, s) }
+  for (const v of doc.variables) add({ name: v.key, value: v.secret && v.value ? '••••••' : v.value })
+  for (const n of doc.nodes) {
+    if (n.data.kind === 'request') for (const s of n.data.saves) add({ name: s.variable, from: n.data.name })
+    if (n.data.kind === 'loop') for (const name of [n.data.item || 'item', 'index']) add({ name, from: n.data.name })
+  }
+  for (const name of doc.nodes.flatMap((n) => usedVariables(n.data))) if (!all.has(name) && name !== editing) add({ name })
+  for (const name of ['$guid', '$timestamp', '$isoTimestamp', '$randomInt']) add({ name, builtIn: true })
+  const q = query.toLowerCase()
+  const found = [...all.values()].filter((s) => s.name.toLowerCase().includes(q))
+  const first = (s: Suggestion) => s.name.toLowerCase().startsWith(q)
+  return [...found.filter(first), ...found.filter((s) => !first(s))]
+}

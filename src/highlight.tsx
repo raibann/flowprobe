@@ -4,6 +4,7 @@ import { tokens, type Token } from '../shared/json.ts'
 import { providedVariables } from '../shared/template.ts'
 import { mono } from './controls.tsx'
 import { useStore } from './store.ts'
+import { useSuggestions } from './suggest.tsx'
 
 const COLORS: Partial<Record<Token['type'], string>> = { key: 'text-json-key', string: 'text-json-string', number: 'text-json-number', word: 'text-json-word' }
 /** Longer text is shown in one color, so typing and scrolling stay fast. */
@@ -42,11 +43,13 @@ function useFollowCaret<T extends HTMLInputElement | HTMLTextAreaElement>(value:
 
 export function CodeInput({ value, onChange, className, ...rest }: FieldProps) {
   const { frameRef, fieldRef } = useFollowCaret<HTMLInputElement>(value)
+  const { copy, look, props, expanded, list } = useSuggestions(fieldRef)
   return (
     <div ref={frameRef} data-slot="input" className={cn(mono, frame, 'h-8 w-full min-w-0 overflow-x-auto overflow-y-hidden [scrollbar-width:none]', className)}>
       <div className="relative flex h-full w-max min-w-full items-center">
-        <div aria-hidden className="pr-5 pl-2.5 whitespace-pre"><Highlight text={value} /></div>
-        <input ref={fieldRef} className={cn(field, 'pr-5 pl-2.5')} value={value} spellCheck={false} autoComplete="off" onChange={(e) => onChange(e.target.value)} {...rest} />
+        <div ref={copy} aria-hidden className="pr-5 pl-2.5 whitespace-pre"><Highlight text={value} /></div>
+        <input ref={fieldRef} className={cn(field, 'pr-5 pl-2.5')} value={value} spellCheck={false} autoComplete="off" role="combobox" aria-expanded={expanded} onChange={(e) => { onChange(e.target.value); look() }} {...props} {...rest} />
+        {list}
       </div>
     </div>
   )
@@ -54,13 +57,15 @@ export function CodeInput({ value, onChange, className, ...rest }: FieldProps) {
 
 export function CodeArea({ value, onChange, json, className, ...rest }: FieldProps & { json?: boolean }) {
   const { frameRef, fieldRef } = useFollowCaret<HTMLTextAreaElement>(value)
+  const { copy, look, props, list } = useSuggestions(fieldRef, json)
   const text = 'px-2.5 pt-2 pb-6 whitespace-pre-wrap wrap-anywhere'
   return (
     <div ref={frameRef} className={cn(mono, frame, 'max-h-[65vh] shrink-0 overflow-y-auto', className)}>
       <div className="relative min-h-40">
         {/* A last empty line needs a character to take up space. */}
-        <div aria-hidden className={text}><Highlight text={value.replace(/\r\n?/g, '\n')} json={json} />{'\u200b'}</div>
-        <textarea ref={fieldRef} className={cn(field, text, 'resize-none overflow-hidden')} value={value} spellCheck={false} onChange={(e) => onChange(e.target.value)} {...rest} />
+        <div ref={copy} aria-hidden className={text}><Highlight text={value.replace(/\r\n?/g, '\n')} json={json} />{'\u200b'}</div>
+        <textarea ref={fieldRef} className={cn(field, text, 'resize-none overflow-hidden')} value={value} spellCheck={false} onChange={(e) => { onChange(e.target.value); look() }} {...props} {...rest} />
+        {list}
       </div>
     </div>
   )

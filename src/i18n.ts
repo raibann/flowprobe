@@ -81,6 +81,7 @@ const km = {
   'Lines selected: %n': 'ខ្សែដែលបានជ្រើសរើស៖ %n',
   'Clear selection': 'ឈប់ជ្រើសរើស',
   'Delete': 'លុប',
+  'Built in': 'មានស្រាប់',
   'Zoom in': 'ពង្រីក',
   'Zoom out': 'បង្រួម',
   'Fit to screen': 'ឱ្យសមនឹងអេក្រង់',
