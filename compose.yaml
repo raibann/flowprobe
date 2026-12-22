@@ -1,0 +1,16 @@
+services:
+  flowprobe:
+    build: .
+    image: flowprobe
+    # Published to this computer only: Flowprobe has no login and can reach your network.
+    ports:
+      - "127.0.0.1:${PORT:-4455}:4455"
+    # Lets requests to localhost reach APIs that run on this computer, on Linux too.
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - data:/app/data
+    restart: unless-stopped
+
+volumes:
+  data:

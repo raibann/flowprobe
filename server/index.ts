@@ -208,4 +208,12 @@ server.on('error', (e: NodeJS.ErrnoException) => {
   console.error(e.code === 'EADDRINUSE' ? `Port ${port} is already in use. Set another one with the PORT environment variable.` : e)
   process.exit(1)
 })
-server.listen(port, '127.0.0.1', () => console.log(`Flowprobe is running at ${origin}`))
+// Only a container needs another HOST. There, the published port decides who can connect.
+server.listen(port, process.env.HOST || '127.0.0.1', () => console.log(`Flowprobe is running at ${origin}`))
+
+for (const signal of ['SIGINT', 'SIGTERM'] as const) {
+  process.on(signal, () => {
+    store.close()
+    process.exit(0)
+  })
+}

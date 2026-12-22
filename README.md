@@ -15,6 +15,29 @@ npm start
 
 Open http://localhost:4455. A demo flow with its own small API is ready to run. Use `npm run dev` while changing the code.
 
+## Docker
+
+```
+docker compose up -d --build
+```
+
+Open http://localhost:4455. If that port is taken, set `PORT`, for example in a `.env` file with `PORT=4466`. Stop it with `docker compose down`.
+
+- Your data is kept in a Docker volume and survives restarts and rebuilds. `docker compose down -v` deletes it.
+- Requests to `localhost` go to your computer, not to the container, so the same flows work with and without Docker. The API sees `host.docker.internal` as the host name; a server that only accepts `localhost` must allow it. On Linux, the API must also listen on more than `127.0.0.1`.
+- The page can only be opened from this computer. Flowprobe has no login, so do not publish the port to a network.
+- To run a flow from a terminal: `docker compose exec flowprobe node cli.ts run "Demo: event registration"`.
+
+The container starts with its own data. To bring in flows you made without Docker, stop that app and copy its database before you start the container for the first time:
+
+```
+docker compose build
+docker compose run --rm -v "./data:/old:ro" flowprobe sh -c "cp /old/flowprobe.db* data/"
+docker compose up -d
+```
+
+If you have already started the container, run `docker compose down -v` first. It deletes everything saved in the container.
+
 ## Collections and flows
 
 A collection holds the requests of one API and exactly one flow with the same name. Import a spec to create one, or start with an empty one. Click its name in the sidebar to open its flow in a tab.
@@ -57,7 +80,7 @@ Exported files leave out secret values. Supply them in CI with `--var` or an env
 - The database is `data/flowprobe.db`. Change it with `FLOWPROBE_DB`, and the port with `PORT`.
 - Flow variables, including ones marked secret, are stored unencrypted in that file. Do not share or commit it.
 - Run history and reports mask secret variables, authorization headers, and fields named like tokens or passwords. Other personal data in responses is stored as it is.
-- The server only accepts connections from this computer and rejects requests from other websites.
+- The server only accepts connections from this computer (with Docker, through the port setting in `compose.yaml`) and rejects requests from other websites.
 
 <a id="khmer"></a>
 
@@ -77,6 +100,14 @@ npm start
 ```
 
 បន្ទាប់មកបើក http://localhost:4455 ក្នុង browser។ ពេលបើកលើកដំបូង មានលំហូរគំរូមួយសម្រាប់សាកល្បង។ ដើម្បីប្ដូរភាសា ចុចរូបតំណាងភាសានៅខាងស្ដាំផ្នែកលើ។
+
+**ប្រើជាមួយ Docker៖** មិនចាំបាច់ដំឡើង Node ទេ។
+
+```
+docker compose up -d --build
+```
+
+ទិន្នន័យរក្សាទុកក្នុង Docker volume ហើយនៅដដែលពេលបើកឡើងវិញ។ សំណើទៅ `localhost` ទៅដល់កុំព្យូទ័ររបស់អ្នក។ បិទវាដោយ `docker compose down`។ កុំប្រើ `docker compose down -v` ព្រោះវាលុបទិន្នន័យ។
 
 ### 2. បង្កើត ឬនាំចូលបណ្ដុំ
 

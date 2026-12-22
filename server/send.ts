@@ -3,6 +3,14 @@ import type { Sender } from '../shared/types.ts'
 const MAX_BYTES = 10 * 1024 * 1024
 const TEXTUAL = /^text\/|json|xml|javascript|urlencoded|yaml|graphql|csv/i
 
+/** In a container, localhost is the container itself. This sends those requests to the computer that runs it, except for the demo API on our own port. */
+export function viaGateway(address: string, gateway = process.env.FLOWPROBE_HOST_GATEWAY, ownPort = process.env.PORT || '4455') {
+  const url = new URL(address)
+  if (!gateway || !/^(localhost|127\.0\.0\.1|\[::1\])$/.test(url.hostname) || url.port === ownPort) return address
+  url.hostname = gateway
+  return url.href
+}
+
 /** Sends a prepared request from this machine, so browser CORS rules do not apply. */
 export const send: Sender = async (req, signal) => {
   let body: BodyInit | undefined
@@ -19,7 +27,7 @@ export const send: Sender = async (req, signal) => {
   const headers = req.headers.filter(([k]) => !(req.body?.type === 'form' && k.toLowerCase() === 'content-type'))
   const timeout = AbortSignal.timeout(req.timeoutMs)
   try {
-    const res = await fetch(req.url, { method: req.method, headers, body, signal: AbortSignal.any([signal, timeout]) })
+    const res = await fetch(viaGateway(req.url), { method: req.method, headers, body, signal: AbortSignal.any([signal, timeout]) })
     const chunks: Uint8Array[] = []
     let size = 0
     for await (const chunk of res.body ?? []) {
