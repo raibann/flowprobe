@@ -4,6 +4,8 @@ A visual API flow tester that runs on your machine. Put requests on a canvas, co
 
 [របៀបប្រើប្រាស់ជាភាសាខ្មែរ](#khmer)
 
+The full documentation is in [docs](docs/guide/getting-started.md). To read it as a website, run `npm run docs:dev`.
+
 ## Start
 
 Needs Node 24 or later.
@@ -48,13 +50,18 @@ Folders and requests have a **⋯** menu too: add to flow, rename, duplicate, mo
 
 A run continues when you switch to another tab, or close the tab. Up to five flows can run at once.
 
+## The canvas
+
+The buttons at the bottom left choose what dragging the empty canvas does. **Hand** (`H`) moves it. **Select** (`V`) draws a box around blocks, which you can then move together or delete with the button at the top or the `Delete` key. Ctrl+click (Cmd on a Mac) adds one block at a time, and the space bar moves the canvas in either mode. The grid button lines up all blocks without changing the order they run in. Ctrl+Z brings deleted blocks back, and undoes lining up.
+
 ## How flows run
 
 - Branches run from top to bottom: one finishes before the next starts, so later branches can use values saved by earlier ones. To start them all at once, choose **Parallel** with the branches button at the top right. The button appears once a port connects to two or more blocks.
 - A request follows **Success** when every check passes, otherwise **Fail**. Without a status check, any status of 400 or above fails.
+- JSON bodies and responses are shown in color. **Format JSON** indents a body and keeps variables and long numbers exactly as written. A mistake is shown with its line number.
 - Any failed block marks the run as failed, even if its Fail port is connected. To test for an expected error, add a status check such as "equals 401".
 - If two branches lead to the same block, it runs once, when the first branch reaches it.
-- Use variables as `{{name}}`. Set them under the `{ }` icon in the sidebar: ones that still need a value are red, and the lock marks a value as secret. Built in: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`.
+- Use variables as `{{name}}`. Set them under the `{ }` icon in the sidebar, for one collection or as global ones for all of them. A collection's own value wins over a global one: ones that still need a value are red, and the lock marks a value as secret. Type `{` in a field to pick one from a list: arrow keys and Enter, or a click. In every field they are pink, or red when nothing sets them. Built in: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`.
 
 ## Importing and syncing
 
@@ -68,6 +75,7 @@ Postman scripts are not run. Recreate them as checks and saved variables.
 node cli.ts list
 node cli.ts run "Demo: event registration" --report results.xml
 node cli.ts export "Demo: event registration" flow.json
+node cli.ts validate flow.json
 node cli.ts run --file flow.json --var baseUrl=https://staging.example.com
 ```
 
@@ -75,11 +83,38 @@ Reports can be `.json`, `.html` or `.xml` (JUnit). Exit codes: 0 passed, 1 faile
 
 Exported files leave out secret values. Supply them in CI with `--var` or an environment variable such as `FLOWPROBE_VAR_adminPassword`.
 
+`validate` checks a flow file without sending anything: fields, connections, and variables that nothing sets. It exits with 1 if it finds an error.
+
+## Writing flows with an AI agent
+
+Importing a spec adds its requests, but does not connect them. An AI agent can write the connected flow for you.
+
+Click the sparkle button at the top right, say what to test if you like, and copy the prompt. Give it to an agent that is open in the project of your API. It reads the code, writes `flow.json`, and checks the file with Flowprobe while the app is running. It is told not to run the flow.
+
+If you only have a spec, open the agent in this folder instead:
+
+```
+Follow docs/flow-file.md. Create flow.json from openapi.yaml for this scenario:
+log in, create an order, pay for it, then check that its status is "paid".
+```
+
+Then choose **Import → Flow file**, drop the file there, and set the variables that are red. The guide is in [docs/flow-file.md](docs/flow-file.md).
+
+### MCP
+
+Flowprobe also has an MCP server, so an AI app can list, write, check and run flows itself. For Claude Code:
+
+```
+claude mcp add --scope user flowprobe -- node "/path/to/flowprobe/mcp.ts"
+```
+
+`run_flow` sends real requests, so keep the approval question on for it. Other apps, the tools and the limits are in [docs/mcp.md](docs/mcp.md).
+
 ## Data and security
 
 - The database is `data/flowprobe.db`. Change it with `FLOWPROBE_DB`, and the port with `PORT`.
-- Flow variables, including ones marked secret, are stored unencrypted in that file. Do not share or commit it.
-- Run history and reports mask secret variables, authorization headers, and fields named like tokens or passwords. Other personal data in responses is stored as it is.
+- Collection and global variables, including ones marked secret, are stored unencrypted in that file. Do not share or commit it.
+- Run history, the last response of each block, and reports mask secret variables, authorization headers, and fields named like tokens or passwords. Other personal data in responses is stored as it is.
 - The server only accepts connections from this computer (with Docker, through the port setting in `compose.yaml`) and rejects requests from other websites.
 
 <a id="khmer"></a>

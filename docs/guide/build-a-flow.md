@@ -1,0 +1,70 @@
+# Build a flow
+
+## Collections and flows
+
+A collection holds the requests of one API, and exactly one flow with the same name. Click **Import** to create one from a spec, or **New** to start with an empty one. Click its name in the sidebar to open its flow in a tab.
+
+A flow can also use requests from other collections. Such a block names the collection it came from and keeps syncing with it. If the two APIs run at different addresses, the block gets its own address variable, such as `Auth_API_baseUrl`.
+
+## Add and connect blocks
+
+1. Click a request in the sidebar, or drag it onto the canvas. If the flow already has it, a click shows its block, and each further click shows the next one. To add it again, drag it or choose **Add to flow** in its **⋯** menu.
+2. Drag a line from **Start** to the first request.
+3. Drag from **Success** or **Fail** to the block that comes next.
+
+The bar at the bottom adds the other blocks:
+
+| Block | What it does |
+|---|---|
+| Request | Sends an HTTP request |
+| Condition | Continues at True or False, depending on a value |
+| Loop | Repeats the blocks after Each, a number of times or once per item in a list |
+| Delay | Waits |
+| Paste cURL | Turns a cURL command into a request |
+
+## Set variables
+
+Click the `{ }` icon in the sidebar to add variables, and use them as `{{name}}` in any field. There are two kinds:
+
+- **Collection** variables belong to the collection that is open. Another collection can use the same name for a different value.
+- **Global** variables work in every collection, which suits a value they share, such as an API key.
+
+If both have the same name, the collection's own value is used. If that one is empty, the global value is. To share a variable you already have, click the globe next to it.
+
+Type `{` to pick one from a list. Variables that still need a value are red. The lock marks a value as secret.
+
+![Variables in the sidebar, with the interface in Khmer](../variables.png)
+
+These are built in: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}` and `{{$randomInt}}`.
+
+## Check responses and save values
+
+Click a request block to open its settings.
+
+- **Checks** say what you expect, such as a status that equals 200. Without a status check, any status of 400 or above fails.
+- **Saved values** take something from the response, such as `data.accessToken`, for later blocks to use as `{{accessToken}}`.
+
+**Send** runs only that block.
+
+![Saving values from a response, with the interface in Khmer](../request.png)
+
+## How a flow runs
+
+- Branches run from top to bottom. One finishes before the next starts, so later branches can use values that earlier ones saved. When a port leads to two or more blocks, a button at the top right lets you choose **Parallel** instead.
+- A request follows **Success** when every check passes, otherwise **Fail**.
+- Any failed block marks the run as failed, even if its Fail port is connected. To test for an expected error, add a status check such as "equals 401".
+- If two branches lead to the same block, it runs once, when the first branch reaches it.
+
+## Move around the canvas
+
+The grid button at the bottom left lines up all blocks: each branch gets its own row, and blocks without a line go to the bottom. The blocks still run in the same order.
+
+| Key | Action |
+|---|---|
+| `H` | Hand: dragging moves the canvas |
+| `V` | Select: dragging draws a box around blocks |
+| Space | Moves the canvas in either mode |
+| Ctrl+click | Adds one block to the selection (Cmd on a Mac) |
+| `Delete` | Deletes the selected blocks, after asking |
+| Ctrl+Z | Brings deleted blocks back, and undoes lining up |
+| Ctrl+Enter | Runs the flow |

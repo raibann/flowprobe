@@ -1,8 +1,8 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { Collection, Flow, FlowInfo, ImportedCollection, RunResult, RunSummary } from '../shared/types.ts'
-import { startDoc, uid } from '../shared/util.ts'
+import type { Collection, Flow, FlowInfo, ImportedCollection, LastSent, RunResult, RunSummary, Variable } from '../shared/types.ts'
+import { startDoc, uid, wasSent } from '../shared/util.ts'
 
 const KEEP_RUNS = 100
 
@@ -23,6 +23,10 @@ export function openStore(path: string) {
       status TEXT NOT NULL CHECK (status IN ('passed','failed','stopped')), started_at TEXT NOT NULL,
       duration_ms INTEGER NOT NULL, source TEXT NOT NULL CHECK (source IN ('app','cli')), result TEXT NOT NULL
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS responses (
+      flow_id TEXT NOT NULL REFERENCES flows(id) ON DELETE CASCADE, node_id TEXT NOT NULL, at TEXT NOT NULL, steps TEXT NOT NULL, PRIMARY KEY (flow_id, node_id)
+    ) STRICT;
+    CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL) STRICT;
     CREATE INDEX IF NOT EXISTS runs_by_flow ON runs(flow_id, started_at DESC);
   `)
   const columns = new Set(db.prepare('PRAGMA table_info(flows)').all().map((c) => c.name))
@@ -55,6 +59,13 @@ export function openStore(path: string) {
       }
     },
     flows: () => db.prepare('SELECT * FROM flows ORDER BY name COLLATE NOCASE').all().map(toFlow),
+    /** The name itself, or with a number when another flow has it. */
+    freeName(name: string) {
+      const taken = new Set(store.flowList().map((f) => f.name.toLowerCase()))
+      let free = name
+      for (let i = 2; taken.has(free.toLowerCase()); i++) free = `${name} ${i}`
+      return free
+    },
     flowList: () => db.prepare(`SELECT id, collection_id AS collectionId, name, folder, (SELECT status FROM runs WHERE flow_id = flows.id ORDER BY started_at DESC LIMIT 1) AS lastRun
       FROM flows ORDER BY name COLLATE NOCASE`).all() as unknown as FlowInfo[],
     flow: (id: string) => {
@@ -98,6 +109,9 @@ export function openStore(path: string) {
         .run(id, name, sourceUrl, JSON.stringify(content), now())
       return id
     },
+    /** Variables that every collection can use. */
+    globals: (): Variable[] => JSON.parse((db.prepare("SELECT value FROM settings WHERE key = 'globals'").get() as { value: string } | undefined)?.value ?? '[]'),
+    saveGlobals: (list: Variable[]) => void db.prepare("INSERT INTO settings VALUES ('globals', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(list)),
     runs: (flowId: string) => db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE flow_id = ? ORDER BY started_at DESC LIMIT ${KEEP_RUNS}`).all(flowId) as unknown as RunSummary[],
     run: (id: string) => {
       const r = db.prepare(`SELECT ${RUN_COLUMNS}, result FROM runs WHERE id = ?`).get(id) as any
@@ -105,14 +119,31 @@ export function openStore(path: string) {
       const { result, ...summary } = r
       return { ...(summary as RunSummary), result: JSON.parse(result) as RunResult }
     },
+    /** The last response of each block, by block id. */
+    responses: (flowId: string): Record<string, LastSent> =>
+      Object.fromEntries(db.prepare('SELECT node_id, at, steps FROM responses WHERE flow_id = ?').all(flowId).map((r) => [r.node_id, { at: r.at as string, steps: JSON.parse(r.steps as string) }])),
+    /** Keeps the responses of an already redacted result. Blocks that were not sent keep the one they had. */
+    keepResponses(flow: Flow, result: RunResult) {
+      const sent = Map.groupBy(result.steps.filter(wasSent), (s) => s.nodeId)
+      for (const [nodeId, steps] of sent) {
+        db.prepare('INSERT INTO responses VALUES (?,?,?,?) ON CONFLICT(flow_id, node_id) DO UPDATE SET at = excluded.at, steps = excluded.steps').run(flow.id, nodeId, result.startedAt, JSON.stringify(steps))
+      }
+      // Blocks that were deleted since.
+      db.prepare('DELETE FROM responses WHERE flow_id = ? AND node_id NOT IN (SELECT value FROM json_each(?))').run(flow.id, JSON.stringify([...flow.doc.nodes.map((n) => n.id), ...sent.keys()]))
+    },
     /** Stores an already redacted result and drops the oldest runs of the flow. */
     saveRun(flow: Flow, result: RunResult, trigger: RunSummary['trigger']) {
       const id = uid()
       db.prepare('INSERT INTO runs VALUES (?,?,?,?,?,?,?,?)').run(id, flow.id, flow.name, result.status, result.startedAt, result.durationMs, trigger, JSON.stringify(result))
       db.prepare('DELETE FROM runs WHERE flow_id = ?1 AND id NOT IN (SELECT id FROM runs WHERE flow_id = ?1 ORDER BY started_at DESC LIMIT ?2)').run(flow.id, KEEP_RUNS)
+      store.keepResponses(flow, result)
       return id
     },
-    deleteRuns: (flowId: string) => void db.prepare('DELETE FROM runs WHERE flow_id = ?').run(flowId),
+    /** Deletes the run history, and with it the last responses. */
+    deleteRuns(flowId: string) {
+      db.prepare('DELETE FROM runs WHERE flow_id = ?').run(flowId)
+      db.prepare('DELETE FROM responses WHERE flow_id = ?').run(flowId)
+    },
   }
   // Databases from before each collection owned one flow.
   if (!columns.has('collection_id')) store.transaction(() => {

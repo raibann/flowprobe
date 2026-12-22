@@ -1,26 +1,25 @@
-import { Background, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow, type Viewport } from '@xyflow/react'
-import { ChevronDownIcon, ChevronRightIcon, GitForkIcon, LanguagesIcon, ListOrderedIcon, MaximizeIcon, MinusIcon, MonitorIcon, MoonIcon, PlayIcon, PlusIcon, SquareIcon, SunIcon, TerminalIcon, Undo2Icon, XIcon } from 'lucide-react'
+import { Background, ReactFlow, ReactFlowProvider, SelectionMode, useNodesInitialized, useReactFlow, type Viewport } from '@xyflow/react'
+import { ChevronRightIcon, GitForkIcon, HandIcon, LanguagesIcon, LayoutGridIcon, ListOrderedIcon, MaximizeIcon, MinusIcon, MonitorIcon, MoonIcon, MousePointer2Icon, PlayIcon, PlusIcon, SparklesIcon, SquareIcon, SunIcon, TerminalIcon, Trash2Icon, Undo2Icon, XIcon } from 'lucide-react'
 import { useTheme } from 'next-themes'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Separator } from '@/components/ui/separator'
 import { Textarea } from '@/components/ui/textarea'
 import { cn } from '@/lib/utils'
 import { parseCurl } from '../shared/curl.ts'
 import type { Collection, FlowNode, ImportedOp, NodeData, Step } from '../shared/types.ts'
 import { emptyRequest, errorMessage, requestNode } from '../shared/util.ts'
-import { api } from './api.ts'
-import { IconButton, IconChoice, Labeled, Note, Problem, STATUS, mono, ms } from './controls.tsx'
-import { FlowTabs, NewCollectionHost, RenameCollection, deleteCollection, exportFile, newCollection } from './Collections.tsx'
+import { AgentDialog } from './AgentDialog.tsx'
+import { IconButton, IconChoice, Labeled, Method, Note, Problem, STATUS, confirmDeleteBlocks, mono, ms } from './controls.tsx'
+import { FlowTabs, NewCollectionHost, newCollection } from './Collections.tsx'
 import { dateTime, setLang, t, useLang, type Key, type Lang } from './i18n.ts'
 import { ImportDialog } from './ImportDialog.tsx'
-import { Inspector } from './Inspector.tsx'
+import { Inspector, settingsWidth } from './Inspector.tsx'
 import { Logo } from './Logo.tsx'
 import { BLOCK_ICONS, nodeTypes } from './nodes.tsx'
 import { Sidebar } from './Sidebar.tsx'
-import { addFlow, addNode, addOp, attempt, beforeChange, boot, closeRun, connect, notify, onEdgesChange, onNodesChange, run, undo, useStore } from './store.ts'
+import { addNode, addOp, beforeChange, blocksFor, boot, closeRun, connect, notify, onEdgesChange, onNodesChange, run, selectBlock, tidy, undo, useStore } from './store.ts'
 
 const BLOCKS: [keyof typeof BLOCK_ICONS, Key, () => NodeData][] = [
   ['request', 'Request', () => requestNode('New request', emptyRequest())],
@@ -28,6 +27,8 @@ const BLOCKS: [keyof typeof BLOCK_ICONS, Key, () => NodeData][] = [
   ['loop', 'Loop', () => ({ kind: 'loop', name: 'Loop', mode: 'count', source: '3', item: 'item' })],
   ['delay', 'Delay', () => ({ kind: 'delay', name: 'Delay', ms: '1000' })],
 ]
+
+const TOOL = 'flowprobe-tool'
 
 const splash = 'grid min-h-screen place-content-center justify-items-center gap-3'
 
@@ -49,7 +50,10 @@ export function App() {
 function Workspace() {
   const [dialog, setDialog] = useState<{ type: 'import'; into?: Collection } | { type: 'curl' } | null>(null)
   const canvas = useRef<HTMLDivElement>(null)
-  const { screenToFlowPosition, fitView, getViewport, setViewport, setCenter, getZoom, zoomIn, zoomOut } = useReactFlow()
+  const { screenToFlowPosition, fitView, getViewport, setViewport, setCenter, getZoom, zoomIn, zoomOut, getInternalNode } = useReactFlow()
+  /** Dragging the empty canvas moves it (hand) or draws a box around blocks (select). */
+  const [tool, setTool] = useState(() => (localStorage.getItem(TOOL) === 'select' ? 'select' : 'hand'))
+  const pick = (next: 'hand' | 'select') => { setTool(next); localStorage.setItem(TOOL, next) }
   const id = useStore((s) => s.id)
   const nodes = useStore((s) => s.nodes)
   const edges = useStore((s) => s.edges)
@@ -76,7 +80,12 @@ function Workspace() {
   useEffect(() => {
     // Captured first, so Ctrl+Enter does not also press the focused button.
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || document.querySelector('[role=dialog], [role=alertdialog]')) return
+      if (document.querySelector('[role=dialog], [role=alertdialog]')) return
+      if (!(e.ctrlKey || e.metaKey)) {
+        const next = ({ v: 'select', h: 'hand' } as const)[e.key.toLowerCase()]
+        if (next && !e.altKey && !(e.target as HTMLElement).closest('input, textarea, select, [role=listbox], [role=menu]')) pick(next)
+        return
+      }
       if (e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); void run() }
       if (e.key === 'z' && !e.shiftKey && !(e.target as HTMLElement).closest('input, textarea, select')) { e.preventDefault(); undo() }
     }
@@ -92,12 +101,26 @@ function Workspace() {
     while (all.some((n) => p.x < n.position.x + (n.type === 'start' ? 120 : 240) && n.position.x < p.x + 240 && Math.abs(n.position.y - p.y) < 170)) p.y += 40
     const box = canvas.current!.getBoundingClientRect()
     const min = screenToFlowPosition({ x: box.left, y: box.top })
-    // Adding a block opens the settings panel, which takes 380px from the right.
-    const panel = selected ? 0 : 380
+    // Adding a block opens the settings panel, which takes its width from the right.
+    const panel = selected ? 0 : settingsWidth()
     const max = screenToFlowPosition({ x: box.right - panel, y: box.bottom })
     if (p.x < min.x || p.y < min.y || p.x + 230 > max.x || p.y + 200 > max.y) void setCenter(p.x + 115 + panel / 2 / getZoom(), p.y + 80, { zoom: getZoom(), duration: 200 })
     return p
   }
+  /** Shows the block of a request that the flow already has, or the next one when it has several. Adds it otherwise. */
+  const showOrAdd = (c: Collection, op: ImportedOp) => {
+    const blocks = blocksFor(c, op)
+    if (!blocks.length) return addOp(c, op, spot())
+    const { selected } = useStore.getState()
+    const now = blocks.findIndex((n) => n.id === selected)
+    const next = blocks[(now + 1) % blocks.length]
+    if (now < 0) notify(t('Already in this flow. To add it again, drag it onto the canvas.'))
+    const panel = selected ? 0 : settingsWidth()
+    const zoom = Math.max(getZoom(), 0.6)
+    void setCenter(next.position.x + 115 + panel / 2 / zoom, next.position.y + 80, { zoom, duration: 200 })
+    selectBlock(next.id)
+  }
+  const inFlow = (act: (c: Collection, op: ImportedOp) => void) => (c: Collection, op: ImportedOp) => (id ? act(c, op) : notify(t('Open a flow first.'), true))
   const taken = new Set(steps.filter((s) => s.port).map((s) => `${s.nodeId}:${s.port}`))
   const shown = edges.map((e) => {
     const from = nodes.find((n) => n.id === e.source)
@@ -108,7 +131,7 @@ function Workspace() {
   return (
     <div className="grid h-screen grid-cols-[minmax(0,1fr)] grid-rows-[auto_auto_auto_minmax(0,1fr)_auto] text-sm min-[761px]:grid-cols-[auto_minmax(0,1fr)_auto] min-[761px]:grid-rows-[auto_auto_minmax(0,1fr)_auto]">
       <TopBar />
-      <Sidebar onImport={(into) => setDialog({ type: 'import', into })} onAdd={(c, op) => (id ? addOp(c, op, spot()) : notify(t('Open a flow first.'), true))} />
+      <Sidebar onImport={(into) => setDialog({ type: 'import', into })} onOpen={inFlow(showOrAdd)} onAdd={inFlow((c, op) => addOp(c, op, spot()))} />
       <FlowTabs />
       <main className="relative row-start-4 min-h-0 min-[761px]:col-start-2 min-[761px]:row-start-3" ref={canvas}
         onDragOver={(e) => { if (id && e.dataTransfer.types.includes('application/flowprobe')) e.preventDefault() }}
@@ -123,12 +146,16 @@ function Workspace() {
         {id ? <><ReactFlow<FlowNode> nodes={nodes} edges={shown} nodeTypes={nodeTypes} minZoom={0.15} maxZoom={1.75}
           onNodesChange={onNodesChange} onEdgesChange={onEdgesChange} onConnect={connect}
           isValidConnection={(c) => c.source !== c.target}
-          onNodeDragStart={beforeChange}
-          onNodeClick={(_, n) => useStore.setState({ selected: n.type === 'start' ? null : n.id })}
+          panOnDrag={tool === 'hand' ? true : [1, 2]} selectionOnDrag={tool === 'select'} selectionMode={SelectionMode.Partial}
+          onSelectionStart={() => useStore.setState({ selected: null })}
+          onNodeDragStart={beforeChange} onSelectionDragStart={beforeChange}
+          onNodeClick={(e, n) => useStore.setState({ selected: n.type === 'start' || e.ctrlKey || e.metaKey || e.shiftKey ? null : n.id })}
           onPaneClick={() => useStore.setState({ selected: null })}
           onBeforeDelete={async ({ nodes: gone, edges: cut }) => {
             const keep = gone.filter((n) => n.type !== 'start')
             if (!keep.length && !cut.length) return false
+            // A line on its own is quick to draw again, so only blocks need an answer.
+            if (keep.length && !(await confirmDeleteBlocks(keep.map(blockName)))) return false
             beforeChange()
             return { nodes: keep, edges: keep.length === gone.length ? cut : cut.filter((e) => keep.some((n) => n.id === e.source || n.id === e.target)) }
           }}
@@ -136,9 +163,19 @@ function Workspace() {
           deleteKeyCode={['Backspace', 'Delete']}>
           <Background gap={20} size={2.4} />
         </ReactFlow>
-        <div className="absolute bottom-3.5 left-3 z-10 flex flex-col rounded-lg border bg-card p-0.5 shadow-sm" role="toolbar" aria-label={t('Zoom')}>
+        <SelectionBar />
+        <div className="absolute bottom-3.5 left-3 z-10 flex flex-col rounded-lg border bg-card p-0.5 shadow-sm" role="toolbar" aria-label={t('Canvas tools')}>
+          {([['select', MousePointer2Icon, 'Select blocks (V)'], ['hand', HandIcon, 'Move the canvas (H)']] as const).map(([value, icon, label]) => (
+            <IconButton key={value} icon={icon} label={t(label)} aria-pressed={tool === value} className={tool === value ? 'bg-primary/15 text-primary hover:bg-primary/20 hover:text-primary' : 'text-muted-foreground'} onClick={() => pick(value)} />
+          ))}
+          <Separator className="my-0.5" />
           <IconButton icon={PlusIcon} label={t('Zoom in')} onClick={() => void zoomIn()} />
           <IconButton icon={MinusIcon} label={t('Zoom out')} onClick={() => void zoomOut()} />
+          <IconButton icon={LayoutGridIcon} label={t('Line up all blocks')} onClick={() => {
+            tidy((n) => getInternalNode(n)?.measured.height ?? 200)
+            // The blocks have to move before the view can fit them.
+            setTimeout(() => void fitView({ padding: '5%', maxZoom: 1, duration: 200 }))
+          }} />
           <IconButton icon={MaximizeIcon} label={t('Fit to screen')} onClick={() => void fitView({ padding: '5%', maxZoom: 1 })} />
         </div>
         <div className="absolute bottom-3.5 left-1/2 z-10 flex max-w-[calc(100%-7rem)] -translate-x-1/2 items-center overflow-x-auto rounded-lg border bg-card p-1 shadow-sm" role="toolbar" aria-label={t('Add blocks')}>
@@ -158,6 +195,29 @@ function Workspace() {
       <NewCollectionHost />
       {dialog?.type === 'import' && <ImportDialog into={dialog.into} onClose={() => setDialog(null)} />}
       {dialog?.type === 'curl' && <CurlDialog onClose={() => setDialog(null)} onAdd={(d) => addNode(d, spot())} />}
+    </div>
+  )
+}
+
+/** The canvas marks selected items itself, so saved flows have no type for it. */
+const isSelected = (item: { selected?: boolean } | object) => 'selected' in item && item.selected === true
+
+const blockName = ({ data }: FlowNode) => (data.kind === 'start' ? '' : data.name)
+
+/** Shown while blocks or lines are selected without the settings panel, which has its own delete button. */
+function SelectionBar() {
+  const { deleteElements } = useReactFlow()
+  const open = useStore((s) => s.selected)
+  const nodes = useStore((s) => s.nodes).filter((n) => isSelected(n) && n.type !== 'start')
+  const edges = useStore((s) => s.edges).filter(isSelected)
+  if (open || !(nodes.length || edges.length)) return null
+  const only = nodes.length === 1 ? nodes[0] : undefined
+  const clear = () => useStore.setState((s) => ({ nodes: s.nodes.map((n) => ({ ...n, selected: false })), edges: s.edges.map((e) => ({ ...e, selected: false })) }))
+  return (
+    <div className="absolute top-3.5 left-1/2 z-10 flex max-w-[min(32rem,calc(100%-1.5rem))] -translate-x-1/2 items-center gap-1 rounded-lg border bg-card p-1 pl-3 whitespace-nowrap shadow-sm" role="toolbar" aria-label={t('Selection')}>
+      <span role="status" className="mr-1 truncate" title={nodes.map(blockName).join('\n') || undefined}>{only ? <>{only.data.kind === 'request' && <Method name={only.data.request.method} className="mr-1.5" />}{blockName(only)}</> : nodes.length ? t('Blocks selected: %n', { n: nodes.length }) : t('Lines selected: %n', { n: edges.length })}</span>
+      <Button type="button" variant="destructive" size="sm" onClick={() => void deleteElements({ nodes, edges })}><Trash2Icon />{t('Delete')}</Button>
+      <IconButton icon={XIcon} label={t('Clear selection')} onClick={clear} />
     </div>
   )
 }
@@ -202,38 +262,25 @@ const THEMES = [
 const SAVING = { saved: 'Saved', saving: 'Saving…', error: 'Not saved' } as const
 
 function TopBar() {
-  const { id, name, running, parallel, saving, edges } = useStore()
+  const { id, running, parallel, saving, edges } = useStore()
   // The order of branches only matters once a port leads to more than one block.
   const branches = new Set(edges.map((e) => `${e.source} ${e.sourceHandle}`)).size < edges.length
   const { theme = 'system', setTheme } = useTheme()
   const lang = useLang((s) => s.lang)
-  const [renaming, setRenaming] = useState(false)
-  const file = useRef<HTMLInputElement>(null)
+  const [agent, setAgent] = useState(false)
   return (
     <header className="col-span-full flex flex-wrap items-center gap-2 border-b bg-background px-3 py-2">
       <h1 className="mr-2 flex items-center gap-2 text-[15px] font-semibold"><Logo className="size-6" />Flowprobe</h1>
-      <DropdownMenu>
-        <DropdownMenuTrigger asChild><Button type="button" variant="outline">{t('Collection')}<ChevronDownIcon /></Button></DropdownMenuTrigger>
-        <DropdownMenuContent align="start" className="w-44">
-          <DropdownMenuItem onSelect={newCollection}>{t('New collection')}</DropdownMenuItem>
-          <DropdownMenuItem disabled={!id} onSelect={() => setRenaming(true)}>{t('Rename')}</DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem onSelect={() => file.current?.click()}>{t('Open flow file')}</DropdownMenuItem>
-          <DropdownMenuItem disabled={!id} onSelect={() => exportFile(id)}>{t('Export flow file')}</DropdownMenuItem>
-          <DropdownMenuSeparator />
-          <DropdownMenuItem variant="destructive" disabled={!id} onSelect={() => deleteCollection({ id, name })}>{t('Delete collection')}</DropdownMenuItem>
-        </DropdownMenuContent>
-      </DropdownMenu>
-      <input ref={file} type="file" accept=".json" hidden onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void attempt(async () => { const text = await f.text(); await addFlow(() => api.importFlow(text)) }) }} />
       <span className={cn('text-xs text-muted-foreground max-[1100px]:hidden', saving === 'error' && 'text-destructive')}>{id && t(SAVING[saving])}</span>
       <span className="flex-1" />
       {branches && <IconChoice label={t('Branches')} value={parallel ? 'parallel' : 'order'} options={BRANCHES.map((o) => ({ ...o, text: t(o.text), hint: t(o.hint) }))} onChange={(v) => useStore.setState({ parallel: v === 'parallel' })} />}
+      <IconButton icon={SparklesIcon} label={t('Set up a flow with an AI agent')} variant="outline" size="icon" className="" onClick={() => setAgent(true)} />
       <IconChoice<string> label={t('Theme')} value={theme} options={THEMES.map((o) => ({ ...o, text: t(o.text) }))} onChange={setTheme} />
       <IconChoice<Lang> label={t('Language')} icon={LanguagesIcon} value={lang} options={[{ value: 'en', text: 'English' }, { value: 'km', text: 'ខ្មែរ' }]} onChange={setLang} />
       {running
         ? <Button type="button" onClick={() => running.abort()}><SquareIcon className="fill-current" />{t('Stop')}</Button>
         : <Button type="button" title="Ctrl+Enter" disabled={!id} onClick={() => void run()}><PlayIcon className="fill-current" />{t('Run flow')}</Button>}
-      {renaming && <RenameCollection flow={{ id, name }} onClose={() => setRenaming(false)} />}
+      {agent && <AgentDialog onClose={() => setAgent(false)} />}
     </header>
   )
 }

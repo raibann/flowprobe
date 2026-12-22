@@ -1,4 +1,5 @@
-import type { ImportedCollection, ImportedOp } from './types.ts'
+import { endpoint } from './flowfile.ts'
+import type { Collection, Flow, FlowInfo, ImportedCollection, ImportedOp, RequestSpec } from './types.ts'
 import { folderPath, uid } from './util.ts'
 
 /** One change to the requests of a collection. `keys` are request keys. Folders are given by path. */
@@ -12,6 +13,8 @@ export type LibraryEdit =
   | { do: 'deleteFolder'; from: string }
   | { do: 'restore' }
 
+/** Whether the requests came from a spec, and not from a flow file or an empty collection. */
+export const hasSource = (c: ImportedCollection) => [...c.ops, ...(c.deleted ?? [])].some((o) => !o.own)
 export const inFolder = (folder: string, path: string) => folder === path || folder.startsWith(`${path} / `)
 
 const moved = (o: ImportedOp, folder: string): ImportedOp => ({ ...o, folder: folderPath(folder), moved: true })
@@ -37,9 +40,48 @@ export function editLibrary<C extends ImportedCollection>(c: C, e: LibraryEdit):
   }
 }
 
+export type Twin = { collection: Collection; flow: FlowInfo; sameName: boolean; sameUrl: boolean; shared: number; part: number }
+/**
+ * Finds the collection that an import most likely belongs to: from the same address, with the same name,
+ * or with mostly the same endpoints. `part` is how much of the smaller of the two is in the other.
+ */
+export function findTwin(requests: RequestSpec[], { name, url }: { name?: string; url?: string }, collections: Collection[], flows: FlowInfo[]): Twin | undefined {
+  const wanted = new Set(requests.map(endpoint))
+  const plain = (s?: string) => s?.trim().toLowerCase()
+  return collections.flatMap((collection): Twin[] => {
+    const flow = flows.find((f) => f.collectionId === collection.id)
+    if (!flow) return []
+    const has = new Set([...collection.ops, ...(collection.deleted ?? [])].map((o) => endpoint(o.request)))
+    const shared = [...wanted].filter((x) => has.has(x)).length
+    const twin = { collection, flow, shared, part: shared / Math.max(1, Math.min(has.size, wanted.size)), sameName: Boolean(name) && plain(name) === plain(flow.name), sameUrl: Boolean(url) && url === collection.sourceUrl }
+    // Unrelated APIs also have a login or a health check in common.
+    return twin.sameUrl || twin.sameName || (shared >= 3 && twin.part >= 0.8) ? [twin] : []
+  }).sort((a, b) => Number(b.sameUrl) - Number(a.sameUrl) || Number(b.sameName) - Number(a.sameName) || Number(hasSource(b.collection)) - Number(hasSource(a.collection)) || b.shared - a.shared)[0]
+}
+
+/**
+ * When a spec arrives for a collection made from a flow file, its requests take the place of those from the file.
+ * Returns the replaced request keys, each with the request from the spec.
+ */
+export function replacedBySpec(old: ImportedCollection | undefined, next: ImportedCollection): Map<string, ImportedOp> {
+  if (!old || hasSource(old)) return new Map()
+  const spec = new Map(next.ops.map((o) => [endpoint(o.request), o]))
+  return new Map([...old.ops, ...(old.deleted ?? [])].flatMap((o) => { const hit = spec.get(endpoint(o.request)); return hit ? [[o.opKey, hit]] : [] }))
+}
+/** Links blocks to the requests that took over. The blocks keep what they send. */
+export function relink(flow: Flow, collectionId: string, replaced: Map<string, ImportedOp>): Flow {
+  const nodes = flow.doc.nodes.map((n) => {
+    if (n.data.kind !== 'request' || n.data.ref?.collectionId !== collectionId) return n
+    const op = replaced.get(n.data.ref.opKey)
+    return op ? { ...n, data: { ...n.data, ref: { ...n.data.ref, opKey: op.opKey }, base: op.request } } : n
+  })
+  return { ...flow, doc: { ...flow.doc, nodes } }
+}
+
 /** Carries renamed, moved, copied and deleted requests over to a newly imported version. */
 export function keepEdits(old: ImportedCollection | undefined, next: ImportedCollection): ImportedCollection {
   if (!old) return next
+  const replaced = replacedBySpec(old, next)
   const before = new Map([...old.ops, ...(old.deleted ?? [])].map((o) => [o.opKey, o]))
   const deleted = new Set(old.deleted?.map((o) => o.opKey))
   const all = [
@@ -47,7 +89,7 @@ export function keepEdits(old: ImportedCollection | undefined, next: ImportedCol
       const prev = before.get(o.opKey)
       return { ...o, ...(prev?.renamed && { name: prev.name, renamed: true }), ...(prev?.moved && { folder: prev.folder, moved: true }) }
     }),
-    ...[...before.values()].filter((o) => o.own),
+    ...[...before.values()].filter((o) => o.own && !replaced.has(o.opKey)),
   ]
   return { ...next, ops: all.filter((o) => !deleted.has(o.opKey)), deleted: all.filter((o) => deleted.has(o.opKey)) }
 }

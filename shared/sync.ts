@@ -1,4 +1,5 @@
-import type { Collection, Flow, FlowDoc, ImportedCollection, ImportedOp, KV, OpChange, RequestData, RequestSpec, SyncPreview } from './types.ts'
+import { endpoint } from './flowfile.ts'
+import type { Collection, Flow, FlowDoc, FlowNode, ImportedCollection, ImportedOp, KV, OpChange, RequestData, RequestSpec, SyncPreview } from './types.ts'
 
 const parseObject = (text: string): Record<string, unknown> | undefined => {
   try {
@@ -110,6 +111,16 @@ export function placeOp(c: Collection, op: ImportedOp, home: Collection | undefi
   const text = JSON.stringify(request)
   const variables = [...c.variables, ...(address ? [{ key: address, value: value! }] : [])].filter((v) => v.value && !values.has(v.key) && text.includes(`{{${v.key}}}`))
   return { request, ref: { collectionId: c.id, opKey: op.opKey, ...(address && { address }) }, base: op.request, variables }
+}
+
+/**
+ * The blocks of a flow that send this request. Blocks without a link, such as those from an older flow file,
+ * count when they call the same endpoint of the flow's own collection.
+ */
+export function blocksOf(c: Collection, op: ImportedOp, homeId: string | undefined, nodes: FlowNode[]): FlowNode[] {
+  return nodes.filter(({ data }) => data.kind === 'request' && (data.ref
+    ? data.ref.collectionId === c.id && data.ref.opKey === op.opKey
+    : c.id === homeId && endpoint(data.request) === endpoint(op.request)))
 }
 
 /** Updates every block linked to the collection. Returns undefined when the flow is unaffected. */

@@ -1,9 +1,27 @@
-import type { Flow, FlowDoc } from './types.ts'
-import { uid } from './util.ts'
+import { usedVariables, withGlobals } from './template.ts'
+import type { Collection, Flow, FlowDoc, ImportedCollection, ImportedOp, RequestSpec, Variable } from './types.ts'
+import { folderPath, uid } from './util.ts'
 
-/** Portable JSON for sharing and CI. Secret values are left out. */
-export const exportFlow = (f: Flow): string =>
-  JSON.stringify({ flowprobe: 1, name: f.name, doc: { ...f.doc, variables: f.doc.variables.map((v) => (v.secret ? { ...v, value: '' } : v)) } }, null, 2)
+/** The variables of a flow, with the global ones it uses, so the file also works on another computer. */
+function portable(doc: FlowDoc, globals: Variable[]): Variable[] {
+  const all = withGlobals(doc.variables, globals)
+  const needed = new Set([...doc.variables.map((v) => v.key), ...doc.nodes.flatMap((n) => usedVariables(n.data))])
+  // A value can use other variables. Names added here are visited too.
+  for (const name of needed) for (const v of all) if (v.key === name) for (const x of usedVariables({ kind: 'delay', name: '', ms: v.value })) needed.add(x)
+  return all.filter((v) => needed.has(v.key))
+}
+
+/** Portable JSON for sharing and CI. Secret values are left out. `collections` adds the folder of each request. */
+export function exportFlow(f: Flow, collections: Collection[] = [], globals: Variable[] = []): string {
+  const nodes = f.doc.nodes.map((n) => {
+    if (n.data.kind !== 'request' || !n.data.ref) return n
+    const { collectionId, opKey } = n.data.ref
+    const folder = collections.find((c) => c.id === collectionId)?.ops.find((o) => o.opKey === opKey)?.folder
+    return folder ? { ...n, data: { ...n.data, folder } } : n
+  })
+  const variables = portable(f.doc, globals).map((v) => (v.secret ? { ...v, value: '' } : v))
+  return JSON.stringify({ flowprobe: 1, name: f.name, doc: { ...f.doc, nodes, variables } }, null, 2)
+}
 
 export function importFlow(text: string): Flow {
   let data: { flowprobe?: number; name?: string; doc?: FlowDoc }
@@ -15,4 +33,55 @@ export function importFlow(text: string): Flow {
   const d = data?.doc
   if (data?.flowprobe !== 1 || !Array.isArray(d?.nodes) || !Array.isArray(d.edges) || !Array.isArray(d.variables)) throw new Error('This is not a Flowprobe flow file.')
   return { id: uid(), name: String(data.name || 'Imported flow'), doc: { ...d, parallel: Boolean(d.parallel) } }
+}
+
+/** The path without its address and query. */
+const pathOf = (url: string) => url.trim().replace(/^(https?:\/\/[^/?#]*|\{\{[^{}]+\}\})/i, '').split(/[?#]/)[0]
+
+/** Method and path. Two requests with the same one call the same endpoint, whatever their parameters are called. */
+export const endpoint = (r: RequestSpec) => `${r.method} ${pathOf(r.url).replace(/\{\{[^{}]+\}\}/g, '{}').replace(/\/$/, '')}`
+
+/** "{{baseUrl}}/api/v1/order-items/{{id}}" belongs in "Order items". */
+export function folderFromUrl(url: string): string {
+  const first = pathOf(url).split('/').find((x) => x && !x.includes('{{') && !/^(api|rest|open-?api|v\d+(\.\d+)*)$/i.test(x)) ?? ''
+  const words = first.replace(/[-_]+/g, ' ').trim()
+  return words.charAt(0).toUpperCase() + words.slice(1)
+}
+
+/**
+ * Fills a new collection with the requests of an imported flow, and links the blocks to them.
+ * Blocks that call the same endpoint share one request. Those in `known` are used where they fit, and are not returned.
+ * The flow must have passed the shape checks of `validateFlow`.
+ */
+export function unpackFlow(flow: Flow, collectionId: string, known: ImportedOp[] = []): { flow: Flow; content: ImportedCollection } {
+  const ops = new Map<string, ImportedOp>()
+  const existing = new Map(known.toReversed().map((o) => [endpoint(o.request), o]))
+  const nodes = flow.doc.nodes.map((n) => {
+    if (n.data.kind !== 'request') return n
+    // The links in the file belong to the computer it came from.
+    const { folder, ref: _, base: __, missing: ___, ...data } = n.data
+    const key = endpoint(data.request)
+    let op = existing.get(key) ?? ops.get(key)
+    if (!op) {
+      // Uploaded files stay in the block only, because they can be large.
+      const request: RequestSpec = structuredClone({ ...data.request, body: { ...data.request.body, fields: data.request.body.fields.map(({ file: _file, ...f }) => f) } })
+      op = { opKey: `own-${uid()}`, name: data.name, folder: folder === undefined ? folderFromUrl(data.request.url) : folderPath(folder), request, own: true }
+      ops.set(key, op)
+    }
+    return { ...n, data: { ...data, ref: { collectionId, opKey: op.opKey }, base: op.request } }
+  })
+  const variables = flow.doc.variables.map((v) => ({ key: v.key, value: v.secret ? '' : v.value }))
+  return { flow: { ...flow, doc: { ...flow.doc, nodes } }, content: { name: flow.name, kind: 'openapi', variables, ops: [...ops.values()], warnings: [] } }
+}
+
+/**
+ * Puts an imported flow in the place of the one a collection has. Its requests stay, and only missing ones are added.
+ * Values of variables that are already set stay as well.
+ */
+export function replaceFlow(old: Flow, c: Collection, next: Flow): { flow: Flow; ops: ImportedOp[] } {
+  const { flow, content } = unpackFlow(next, c.id, [...c.ops, ...(c.deleted ?? [])])
+  const given = new Map(next.doc.variables.map((v) => [v.key, v]))
+  const mine = old.doc.variables.map((v) => (v.value === '' && given.get(v.key)?.value ? { ...v, value: given.get(v.key)!.value } : v))
+  const names = new Set(mine.map((v) => v.key))
+  return { flow: { ...old, doc: { ...flow.doc, variables: [...mine, ...next.doc.variables.filter((v) => !names.has(v.key))] } }, ops: [...c.ops, ...content.ops] }
 }

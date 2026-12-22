@@ -1,8 +1,10 @@
-import type { FlowDoc, NodeData } from './types.ts'
+import type { FlowDoc, NodeData, Variable } from './types.ts'
 import { getPath } from './util.ts'
 
 export type Vars = Record<string, unknown>
 const TOKEN = /\{\{\s*([^{}]+?)\s*\}\}/g
+/** `$randomUUID` also works, for Postman imports. */
+export const BUILT_IN = ['$guid', '$randomUUID', '$timestamp', '$isoTimestamp', '$randomInt']
 
 function lookup(name: string, vars: Vars, depth: number): unknown {
   if (name === '$guid' || name === '$randomUUID') return crypto.randomUUID()
@@ -23,7 +25,7 @@ function lookup(name: string, vars: Vars, depth: number): unknown {
   return value
 }
 
-function splitName(name: string): [string, string] {
+export function splitName(name: string): [string, string] {
   const i = name.search(/[.[]/)
   return i < 0 ? [name, ''] : [name.slice(0, i), name.slice(i)]
 }
@@ -57,8 +59,8 @@ export function renderJson(text: string, vars: Vars): string {
   return out + text.slice(last)
 }
 
-/** Root variable names used by a block, in order of appearance. */
-export function usedVariables(data: NodeData): string[] {
+/** Every variable a block uses, as written, such as `user.id` or `$guid`. */
+export function usedNames(data: NodeData): string[] {
   const texts: string[] = []
   if (data.kind === 'request') {
     const r = data.request
@@ -70,8 +72,25 @@ export function usedVariables(data: NodeData): string[] {
   } else if (data.kind === 'condition') texts.push(data.left, data.right)
   else if (data.kind === 'loop') texts.push(data.source)
   else if (data.kind === 'delay') texts.push(data.ms)
-  const names = texts.flatMap((t) => [...t.matchAll(TOKEN)].map((m) => splitName(m[1])[0]))
-  return [...new Set(names)].filter((n) => !n.startsWith('$'))
+  return texts.flatMap((t) => [...t.matchAll(TOKEN)].map((m) => m[1]))
+}
+
+/** Root variable names used by a block, in order of appearance. */
+export const usedVariables = (data: NodeData): string[] =>
+  [...new Set(usedNames(data).map((n) => splitName(n)[0]))].filter((n) => !n.startsWith('$'))
+
+/**
+ * The variables a flow runs with. Its own come first, and global ones fill in what it does not have or left empty.
+ * A value stays secret when either side marks it so.
+ */
+export function withGlobals(own: Variable[], globals: Variable[]): Variable[] {
+  const shared = new Map(globals.filter((g) => g.key).map((g) => [g.key, g]))
+  const merged = own.map((v) => {
+    const g = shared.get(v.key)
+    return g && v.value === '' ? { ...v, value: g.value, secret: v.secret || g.secret } : v
+  })
+  const names = new Set(own.map((v) => v.key))
+  return [...merged, ...[...shared.values()].filter((g) => !names.has(g.key))]
 }
 
 /** Every variable name that something in the flow provides. */
@@ -82,4 +101,33 @@ export function providedVariables(doc: Pick<FlowDoc, 'nodes' | 'variables'>): Se
     if (n.data.kind === 'loop') names.add(n.data.item || 'item').add('index')
   }
   return names
+}
+
+/** `value` is what the flow starts with; `from` is the block that sets it during a run. */
+export type Suggestion = { name: string; value?: string; from?: string; builtIn?: boolean }
+export type OpenVariable = { start: number; end: number; query: string; single: boolean }
+
+/** The variable being typed at the caret: "{", "{{" or "{{na". `end` includes the rest of a variable that is already closed. */
+export function openVariable(text: string, caret: number): OpenVariable | null {
+  const m = text.slice(0, caret).match(/(\{\{?) *([^{}\s"',:]*)$/)
+  if (!m) return null
+  const rest = text.slice(caret).match(/^[^{}\s"',:]* *\}\}/)?.[0].length ?? 0
+  return { start: caret - m[0].length, end: caret + rest, query: m[2], single: m[1] === '{' }
+}
+
+/** Every variable the flow knows, also ones that are only used so far. Names starting with the query come first. */
+export function suggestVariables(doc: Pick<FlowDoc, 'nodes' | 'variables'>, query: string, editing?: string): Suggestion[] {
+  const all = new Map<string, Suggestion>()
+  const add = (s: Suggestion) => { if (s.name && !(all.get(s.name)?.value || all.get(s.name)?.from)) all.set(s.name, s) }
+  for (const v of doc.variables) add({ name: v.key, value: v.secret && v.value ? '••••••' : v.value })
+  for (const n of doc.nodes) {
+    if (n.data.kind === 'request') for (const s of n.data.saves) add({ name: s.variable, from: n.data.name })
+    if (n.data.kind === 'loop') for (const name of [n.data.item || 'item', 'index']) add({ name, from: n.data.name })
+  }
+  for (const name of doc.nodes.flatMap((n) => usedVariables(n.data))) if (!all.has(name) && name !== editing) add({ name })
+  for (const name of ['$guid', '$timestamp', '$isoTimestamp', '$randomInt']) add({ name, builtIn: true })
+  const q = query.toLowerCase()
+  const found = [...all.values()].filter((s) => s.name.toLowerCase().includes(q))
+  const first = (s: Suggestion) => s.name.toLowerCase().startsWith(q)
+  return [...found.filter(first), ...found.filter((s) => !first(s))]
 }

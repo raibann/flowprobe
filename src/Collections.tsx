@@ -7,12 +7,12 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSepara
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import type { Collection, FlowInfo, ImportedOp } from '../shared/types.ts'
-import { inFolder, type LibraryEdit } from '../shared/library.ts'
+import { hasSource, inFolder, type LibraryEdit } from '../shared/library.ts'
 import { folderPath } from '../shared/util.ts'
 import { api } from './api.ts'
 import { IconButton, Labeled, Method, Note, STATUS, confirmAction } from './controls.tsx'
 import { t, type Key } from './i18n.ts'
-import { addFlow, attempt, closeTab, duplicateFlow, flush, isRunning, moveFlow, moveFolder, moveTab, notify, openFlow, removeFlow, renameFlow, useStore, editCollection } from './store.ts'
+import { addFlow, attempt, blocksFor, closeTab, duplicateFlow, flush, isRunning, moveFlow, moveFolder, moveTab, notify, openFlow, removeFlow, renameFlow, useStore, editCollection } from './store.ts'
 import { BRANCH, Tree, toTree, useFolding } from './Tree.tsx'
 
 type Named = { id: string; name: string }
@@ -128,10 +128,10 @@ const foldersOf = (paths: string[]) => {
 type Asking = { type: 'rename' | 'folder'; flow: FlowInfo } | { type: 'renameFolder'; path: string }
   | { type: 'edit'; title: Key; hint: string; label: Key; value?: string; action: Key; save: (text: string) => Promise<unknown> }
 
-export type ListProps = { onImport: (into?: Collection) => void; onAdd: (c: Collection, op: ImportedOp) => void }
+export type ListProps = { onImport: (into?: Collection) => void; onAdd: (c: Collection, op: ImportedOp) => void; /** Shows the request in the flow, and adds it only when it is not there yet. */ onOpen: (c: Collection, op: ImportedOp) => void }
 
 /** Every collection with its requests. Clicking its name opens its flow. Requests can go into any open flow. */
-export function CollectionList({ onImport, onAdd }: ListProps) {
+export function CollectionList({ onImport, onAdd, onOpen }: ListProps) {
   const flows = useStore((s) => s.flows)
   const collections = useStore((s) => s.collections)
   const active = useStore((s) => s.id)
@@ -162,7 +162,11 @@ export function CollectionList({ onImport, onAdd }: ListProps) {
     const move = (to: string) => editCollection(c.id, { do: 'moveFolder', from: path, to: `${to} / ${lastOf(path)}` })
     return (
       <Menu name={lastOf(path)}>
-        {item('Add all to flow', () => { for (const o of inside) onAdd(c, o) })}
+        {item('Add all to flow', () => {
+          const missing = inside.filter((o) => !blocksFor(c, o).length)
+          if (!missing.length) notify(t('These requests are already in this flow.'))
+          for (const o of missing) onAdd(c, o)
+        })}
         <DropdownMenuSeparator />
         {item('Rename', () => setAsking({ type: 'edit', title: 'Rename folder', label: 'Folder name', hint: folderHint, value: path, action: 'Rename', save: async (x) => { if (folderPath(x)) await editCollection(c.id, { do: 'moveFolder', from: path, to: x }) } }))}
         {item('Duplicate', () => edit(c, { do: 'duplicateFolder', from: path }))}
@@ -175,8 +179,8 @@ export function CollectionList({ onImport, onAdd }: ListProps) {
 
   const request = (c: Collection, o: ImportedOp) => (
     <li key={o.opKey} className="flex items-center">
-      <Button type="button" variant="ghost" size="sm" className="w-0 flex-1 justify-start gap-1.5 px-1.5 font-normal" title={`${o.name}\n${t('Click to add, or drag onto the canvas')}`} draggable
-        onDragStart={(e) => e.dataTransfer.setData('application/flowprobe', JSON.stringify([c.id, o.opKey]))} onClick={() => onAdd(c, o)}>
+      <Button type="button" variant="ghost" size="sm" className="w-0 flex-1 justify-start gap-1.5 px-1.5 font-normal" title={`${o.name}\n${t('Click to add it or show its block. Drag it onto the canvas to add it again.')}`} draggable
+        onDragStart={(e) => e.dataTransfer.setData('application/flowprobe', JSON.stringify([c.id, o.opKey]))} onClick={() => onOpen(c, o)}>
         <Method name={o.request.method} className="w-11 shrink-0 text-left" /><span className="truncate">{o.name}</span>
       </Button>
       <Menu name={o.name}>
@@ -202,7 +206,7 @@ export function CollectionList({ onImport, onAdd }: ListProps) {
             <FlowStatus flow={f} /><span className="truncate">{f.name}</span>
           </Button>
           <Menu name={f.name}>
-            {item(c.ops.length || c.deleted?.length ? 'Sync with source' : 'Import requests', () => onImport(c))}
+            {item(hasSource(c) ? 'Sync with source' : 'Import requests', () => onImport(c))}
             {Boolean(c.deleted?.length) && item('Restore deleted requests', () => edit(c, { do: 'restore' }))}
             <DropdownMenuSeparator />
             {item('Rename', () => setAsking({ type: 'rename', flow: f }))}
@@ -231,7 +235,7 @@ export function CollectionList({ onImport, onAdd }: ListProps) {
         {item('Remove folder, keep collections', () => void attempt(() => moveFolder(f.path, parentOf(f.path))))}
       </Menu>
     )} />
-    {!flows.length && <Note>{t('Import an OpenAPI spec or a Postman collection, or start with an empty one.')}</Note>}
+    {!flows.length && <Note>{t('Import an OpenAPI spec, a Postman collection or a flow file, or start with an empty one.')}</Note>}
     {q && !shown.length && <Note>{t('Nothing matches “%text”.', { text: filter.trim() })}</Note>}
     {asking?.type === 'rename' && <RenameCollection flow={asking.flow} onClose={close} />}
     {asking?.type === 'edit' && <NameDialog title={t(asking.title)} description={asking.hint} label={t(asking.label)} value={asking.value} action={t(asking.action)} onSave={asking.save} onClose={close} />}

@@ -15,5 +15,5 @@
     "paths": { "@/*": ["./src/*"] },
     "types": ["node", "vite/client"]
   },
-  "include": ["src", "server", "shared", "tests", "cli.ts", "vite.config.ts"]
+  "include": ["src", "server", "shared", "tests", "cli.ts", "mcp.ts", "vite.config.ts"]
 }

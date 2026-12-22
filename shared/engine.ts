@@ -31,7 +31,7 @@ export function compare(op: Op, actual: unknown, expected: string): boolean {
   return op === 'lt' ? a < b : a > b
 }
 
-const OP_LABEL: Record<Op, string> = {
+export const OP_LABEL: Record<Op, string> = {
   eq: 'equals', neq: 'does not equal', contains: 'contains', exists: 'exists', missing: 'is missing',
   lt: 'is less than', gt: 'is greater than', matches: 'matches',
 }
@@ -90,7 +90,7 @@ function runCheck(c: Check, res: ResponseData, json: unknown, ms: number, vars: 
   return { label: `${subject} ${OP_LABEL[c.op]}${needsValue ? ` ${expected}` : ''}`, ok: compare(c.op, actual, expected), actual: display(actual) }
 }
 
-function findCycle(doc: FlowDoc): FlowNode | undefined {
+export function findCycle(doc: FlowDoc): FlowNode | undefined {
   const state = new Map<string, 1 | 2>()
   const visit = (id: string): string | undefined => {
     if (state.get(id) === 1) return id

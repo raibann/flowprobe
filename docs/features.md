@@ -1,0 +1,45 @@
+# Features
+
+## Flows
+
+- Request, Condition, Loop and Delay blocks on a canvas
+- Success and Fail paths for every request
+- Branches that run in order, or in parallel
+- One click lines up all blocks without changing the order they run in
+- Up to five flows running at once, also while their tab is closed
+- Undo for deleted blocks
+
+## Requests
+
+- JSON, text, URL-encoded and form bodies, with file uploads
+- Colored JSON, with formatting that leaves variables and long numbers as written
+- Checks on status, response time, body and headers
+- Values saved from a response for later requests
+- Variables for one collection or for all of them, with suggestions while you type, and secrets that are masked in results
+
+## Import
+
+- OpenAPI 3, Swagger 2, Postman v2.0 and v2.1, and cURL
+- Sync with a preview that keeps your checks, values and connections
+
+More in [Import and sync](./guide/import-and-sync).
+
+## Results
+
+- Request, response and checks for every step
+- History of the last 100 runs of each flow
+- The last response of each block, kept until you send it again, with buttons to copy it
+- HTML, JUnit and JSON reports
+- A [command line](./guide/command-line) with exit codes for CI
+
+## Runs on your machine
+
+- One local SQLite file, with no account
+- Node or [Docker](./guide/docker)
+- English and Khmer, with light and dark themes
+
+## For AI agents
+
+- An [MCP server](./mcp) that lets an AI app list, write, check and run flows
+- A ready-made prompt that lets an agent write a flow from your API's code. See [AI agent](./ai-agent).
+- A documented [flow file format](./flow-file), and a check that sends no requests

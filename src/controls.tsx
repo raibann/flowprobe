@@ -1,17 +1,17 @@
 import { PlusIcon, XIcon, type LucideIcon } from 'lucide-react'
-import { useId, type ComponentProps, type ReactNode } from 'react'
+import { useId, useState, type ComponentProps, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Field, FieldDescription, FieldLabel } from '@/components/ui/field'
-import { Input } from '@/components/ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@/components/ui/select'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
 import type { FormField, KV } from '../shared/types.ts'
 import { errorMessage, kv } from '../shared/util.ts'
+import { CodeInput } from './highlight.tsx'
 import { t, useLang } from './i18n.ts'
 import { notify } from './store.ts'
 
@@ -34,13 +34,13 @@ export const AddButton = ({ children, ...rest }: ComponentProps<typeof Button>) 
   <Button type="button" variant="ghost" size="sm" className="self-start text-muted-foreground" {...rest}><PlusIcon />{children}</Button>
 )
 
-export function Choice<T extends string>({ value, onChange, options, label, className, id, size }: {
-  value: T; onChange: (v: T) => void; options: readonly (readonly [T, string])[]; label?: string; className?: string; id?: string; size?: 'sm' | 'default'
+export function Choice<T extends string>({ value, onChange, options, label, className, id, size, color }: {
+  value: T; onChange: (v: T) => void; options: readonly (readonly [T, string])[]; label?: string; className?: string; id?: string; size?: 'sm' | 'default'; color?: (v: T) => string
 }) {
   return (
     <Select value={value} onValueChange={(v) => onChange(v as T)}>
       <SelectTrigger id={id} aria-label={label} size={size} className={className}><SelectValue /></SelectTrigger>
-      <SelectContent position="popper">{options.map(([v, text]) => <SelectItem key={v} value={v}>{text}</SelectItem>)}</SelectContent>
+      <SelectContent position="popper">{options.map(([v, text]) => <SelectItem key={v} value={v}>{color ? <span className={cn('font-mono text-xs font-semibold', color(v))}>{text}</span> : text}</SelectItem>)}</SelectContent>
     </Select>
   )
 }
@@ -77,9 +77,27 @@ export function Labeled({ label, hint, children }: { label: string; hint?: strin
   return <Field className="gap-1.5"><FieldLabel htmlFor={id}>{label}</FieldLabel>{children(id)}{hint && <FieldDescription className="text-xs">{hint}</FieldDescription>}</Field>
 }
 
-const METHOD: Record<string, string> = { GET: 'text-success', POST: 'text-method-post', PUT: 'text-method-put', PATCH: 'text-method-put', DELETE: 'text-destructive' }
-export const methodColor = (m: string) => METHOD[m] ?? 'text-muted-foreground'
+// Important, so a method keeps its color while it is highlighted in a list.
+const METHOD: Record<string, string> = { GET: 'text-success!', POST: 'text-method-post!', PUT: 'text-method-put!', PATCH: 'text-method-put!', DELETE: 'text-destructive!' }
+export const methodColor = (m: string) => METHOD[m] ?? 'text-muted-foreground!'
 export const Method = ({ name, className }: { name: string; className?: string }) => <b className={cn('font-mono text-[11px] font-semibold', methodColor(name), className)}>{name}</b>
+/** Asks whether an import updates a collection that is already there. */
+export function IntoChoice({ title = t('You already have this API'), name, note, other = t('Keeps both, so you will see this API twice.'), update, disabled, onChange }: { title?: string; name: string; note: string; other?: string; update: boolean; disabled?: boolean; onChange: (update: boolean) => void }) {
+  const group = useId()
+  const row = (value: boolean, label: string, hint: string) => (
+    <label className={cn('flex cursor-pointer gap-2.5 rounded-lg border p-2.5 text-sm has-focus-visible:ring-3 has-focus-visible:ring-ring/50', update === value ? 'border-primary bg-primary/10' : 'hover:bg-muted')}>
+      <input type="radio" name={group} className="mt-0.5 size-4 shrink-0 accent-primary outline-none" checked={update === value} disabled={disabled} onChange={() => onChange(value)} />
+      <span className="min-w-0"><span className="block font-medium wrap-anywhere">{label}</span><span className="block text-xs text-muted-foreground">{hint}</span></span>
+    </label>
+  )
+  return (
+    <fieldset className="flex min-w-0 flex-col gap-2">
+      <legend className="mb-2 text-sm font-semibold">{title}</legend>
+      {row(true, t('Update %name', { name }), note)}
+      {row(false, t('Add a new collection'), other)}
+    </fieldset>
+  )
+}
 export const Note = ({ children }: { children: ReactNode }) => <p className="text-sm text-muted-foreground">{children}</p>
 export const Problem = ({ children }: { children: ReactNode }) => <p role="alert" className="text-sm wrap-anywhere text-destructive">{children}</p>
 export const Heading = ({ children }: { children: ReactNode }) => <h3 className="text-sm font-semibold">{children}</h3>
@@ -90,6 +108,18 @@ const useQuestion = create<{ open: boolean; ask: Question; answer: (yes: boolean
 /** Asks before a destructive action. Resolves to false when dismissed. */
 export const confirmAction = (ask: Question) =>
   new Promise<boolean>((resolve) => useQuestion.setState({ open: true, ask, answer: (yes) => { useQuestion.setState({ open: false }); resolve(yes) } }))
+
+/** Asks before blocks are deleted, by name. Says no while a question is already open, such as when Delete is pressed twice. */
+export async function confirmDeleteBlocks(names: string[]): Promise<boolean> {
+  if (useQuestion.getState().open) return false
+  const one = names.length === 1
+  const list = names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3}` : '')
+  return confirmAction({
+    title: one ? t('Delete %name?', { name: names[0] }) : t('Delete %n blocks?', { n: names.length }),
+    body: one ? t('Its settings and connections are deleted too. Press Ctrl+Z to undo.') : t('%list. Their settings and connections are deleted too. Press Ctrl+Z to undo.', { list }),
+    action: one ? t('Delete block') : t('Delete blocks'),
+  })
+}
 
 export function ConfirmHost() {
   useLang()
@@ -126,10 +156,10 @@ export function KVEditor<T extends FormField | KV>({ rows, onChange, noun, files
         return (
           <div className="flex items-center gap-1" key={r.id}>
             <Checkbox className="mr-1" checked={r.enabled} aria-label={t('Send %name', { name: r.key || word })} onCheckedChange={(v) => edit(i, { enabled: v === true })} />
-            <Input className={cn(mono, 'w-0 flex-1')} value={r.key} placeholder={t('Name')} aria-label={t('%noun name', { noun: word })} onChange={(e) => edit(i, { key: e.target.value })} />
+            <CodeInput className="w-0 flex-1" value={r.key} placeholder={t('Name')} aria-label={t('%noun name', { noun: word })} onChange={(key) => edit(i, { key })} />
             {file
               ? <Button type="button" variant="outline" className="w-0 flex-1 justify-between font-mono text-xs" title={t('Remove file')} onClick={() => edit(i, { file: undefined })}><span className="truncate">{file.name}</span><XIcon /></Button>
-              : <Input className={cn(mono, 'w-0 flex-1')} value={r.value} placeholder={t('Value')} aria-label={t('%noun value', { noun: word })} onChange={(e) => edit(i, { value: e.target.value })} />}
+              : <CodeInput className="w-0 flex-1" value={r.value} placeholder={t('Value')} aria-label={t('%noun value', { noun: word })} onChange={(value) => edit(i, { value })} />}
             {files && !file && (
               <Button asChild variant="outline" className="focus-within:ring-3 focus-within:ring-ring/50">
                 <label>{t('File')}
@@ -147,5 +177,26 @@ export function KVEditor<T extends FormField | KV>({ rows, onChange, noun, files
       })}
       <AddButton onClick={() => onChange([...rows, kv('') as T])}>{t('Add %noun', { noun: word })}</AddButton>
     </div>
+  )
+}
+
+type ResizeProps = { label: string; width: number; normal: number; min: number; max: () => number; onResize: (width: number) => void; onDragging?: (dragging: boolean) => void; toWidth: (x: number) => number; keys?: 1 | -1; className?: string }
+/** The draggable edge of a side panel. `toWidth` turns the pointer position into a width; `keys` is -1 when the panel grows to the left. */
+export function ResizeHandle({ label, width, normal, min, max, onResize, onDragging, toWidth, keys = 1, className }: ResizeProps) {
+  const [dragging, setDragging] = useState(false)
+  const drag = (on: boolean) => { setDragging(on); onDragging?.(on) }
+  const shown = Math.min(width, max())
+  const resize = (next: number) => onResize(Math.round(Math.max(min, Math.min(max(), next))))
+  return (
+    <div role="separator" tabIndex={0} aria-orientation="vertical" aria-label={label} aria-valuemin={min} aria-valuemax={max()} aria-valuenow={shown} title={t('Drag to resize. Double-click to reset.')}
+      className={cn('z-20 hidden w-2 cursor-col-resize touch-none outline-none before:block before:h-full before:w-0.5 before:transition-colors hover:before:bg-primary focus-visible:before:bg-primary min-[761px]:block', dragging && 'before:bg-primary', className)}
+      onPointerDown={(e) => { if (e.button === 0) { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); drag(true) } }}
+      onPointerMove={(e) => { if (dragging) resize(toWidth(e.clientX)) }}
+      onLostPointerCapture={() => drag(false)}
+      onDoubleClick={() => resize(normal)}
+      onKeyDown={(e) => {
+        const step = e.key === 'ArrowLeft' ? -16 : e.key === 'ArrowRight' ? 16 : 0
+        if (step) { e.preventDefault(); resize(shown + step * keys) }
+      }} />
   )
 }

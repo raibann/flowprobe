@@ -1,7 +1,8 @@
 node_modules
 dist
 data
-docs
+docs/*
+!docs/flow-file.md
 tests
 .claude
 .git

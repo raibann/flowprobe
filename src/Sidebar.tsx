@@ -1,5 +1,5 @@
-import { BracesIcon, CircleAlertIcon, FolderTreeIcon, HistoryIcon, LockIcon, LockOpenIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, Trash2Icon, type LucideIcon } from 'lucide-react'
-import { useRef, useState, type CSSProperties } from 'react'
+import { BracesIcon, CircleAlertIcon, FolderTreeIcon, GlobeIcon, HistoryIcon, LockIcon, LockOpenIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, Trash2Icon, type LucideIcon } from 'lucide-react'
+import { useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -10,10 +10,10 @@ import { providedVariables, usedVariables } from '../shared/template.ts'
 import type { Variable } from '../shared/types.ts'
 import { uid } from '../shared/util.ts'
 import { api } from './api.ts'
-import { IconButton, Note, STATUS, confirmAction, mono, ms } from './controls.tsx'
+import { IconButton, Note, ResizeHandle, STATUS, confirmAction, mono, ms } from './controls.tsx'
 import { CollectionList, type ListProps } from './Collections.tsx'
 import { dateTime, t, type Key } from './i18n.ts'
-import { attempt, openRun, refreshRuns, useStore } from './store.ts'
+import { attempt, openRun, refreshRuns, useAllVariables, useStore } from './store.ts'
 
 const pane = 'flex min-h-0 flex-1 flex-col gap-2.5 overflow-y-auto border-t p-3'
 const rowButton = 'h-auto w-full justify-start px-1.5 py-1.5 text-left font-normal whitespace-normal'
@@ -32,8 +32,7 @@ export function Sidebar(props: ListProps) {
   const [open, setOpen] = useState(() => localStorage.getItem(COLLAPSED) !== 'true')
   const [width, setWidth] = useState(() => Number(localStorage.getItem(WIDTH)) || NORMAL)
   const [dragging, setDragging] = useState(false)
-  const resize = (next: number) => {
-    const x = Math.round(Math.min(widest(), Math.max(NARROWEST, next)))
+  const resize = (x: number) => {
     setWidth(x)
     localStorage.setItem(WIDTH, String(x))
   }
@@ -41,6 +40,8 @@ export function Sidebar(props: ListProps) {
     setOpen(next)
     localStorage.setItem(COLLAPSED, String(!next))
   }
+  // The settings panel uses this to leave room for the canvas.
+  useLayoutEffect(() => document.documentElement.style.setProperty('--library', open ? `min(${width}px, 50vw)` : '3rem'), [open, width])
   return <>
     <aside aria-label={t('Library')} style={{ '--width': `min(${width}px, 50vw)` } as CSSProperties} className={cn('row-start-2 flex min-h-0 flex-col overflow-hidden border-b bg-background transition-[width,height]', motion, dragging && 'transition-none', 'min-[761px]:col-start-1 min-[761px]:row-[2/5] min-[761px]:h-auto min-[761px]:border-r min-[761px]:border-b-0', open ? 'h-[32vh] min-[761px]:w-(--width)' : 'h-[43px] min-[761px]:w-12')}>
       <Tabs value={tab} onValueChange={(x) => { setTab(x); localStorage.setItem(TAB, x) }} className="min-h-0 flex-1 gap-0">
@@ -68,29 +69,36 @@ export function Sidebar(props: ListProps) {
       </Tabs>
     </aside>
     {/* Sits across the edge, so it does not cover the scrollbar. */}
-    {open && <div role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t('Resize sidebar')} aria-valuemin={NARROWEST} aria-valuemax={widest()} aria-valuenow={Math.min(width, widest())} title={t('Drag to resize. Double-click to reset.')}
-      className={cn('z-20 col-start-1 row-[2/5] hidden w-2 translate-x-full cursor-col-resize touch-none justify-self-end outline-none before:block before:h-full before:w-0.5 before:transition-colors hover:before:bg-primary focus-visible:before:bg-primary min-[761px]:block', dragging && 'before:bg-primary')}
-      onPointerDown={(e) => { if (e.button === 0) { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setDragging(true) } }}
-      onPointerMove={(e) => { if (dragging) resize(e.clientX) }}
-      onLostPointerCapture={() => setDragging(false)}
-      onDoubleClick={() => resize(NORMAL)}
-      onKeyDown={(e) => {
-        const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key]
-        if (step) { e.preventDefault(); resize(Math.min(width, widest()) + step) }
-      }} />}
+    {open && <ResizeHandle label={t('Resize sidebar')} width={width} normal={NORMAL} min={NARROWEST} max={widest} onResize={resize} onDragging={setDragging} toWidth={(x) => x}
+      className="col-start-1 row-[2/5] translate-x-full justify-self-end" />}
   </>
 }
 
 const bare = cn(mono, 'h-7 rounded-md border-0 px-1.5 shadow-none dark:bg-transparent')
 
+/** The variables of the open collection, and the global ones that every collection shares. */
 function Variables() {
+  const [scope, setScope] = useState('own')
+  return <>
+    <Tabs value={scope} onValueChange={setScope} className="shrink-0">
+      <TabsList className="w-full"><TabsTrigger value="own">{t('Collection')}</TabsTrigger><TabsTrigger value="global">{t('Global')}</TabsTrigger></TabsList>
+    </Tabs>
+    {scope === 'own' ? <OwnVariables onGlobal={() => setScope('global')} /> : <GlobalVariables />}
+  </>
+}
+
+function OwnVariables({ onGlobal }: { onGlobal: () => void }) {
+  const id = useStore((s) => s.id)
+  const name = useStore((s) => s.name)
   const variables = useStore((s) => s.variables)
+  const globals = useStore((s) => s.globals)
   const nodes = useStore((s) => s.nodes)
-  const list = useRef<HTMLUListElement>(null)
-  if (!useStore((s) => s.id)) return <Note>{t('Open a flow first.')}</Note>
+  const all = useAllVariables()
+  if (!id) return <Note>{t('Open a flow first.')}</Note>
   const used = [...new Set(nodes.flatMap((n) => usedVariables(n.data)))]
-  const provided = providedVariables({ nodes, variables })
+  const provided = providedVariables({ nodes, variables: all })
   const listed = new Set(variables.map((v) => v.key))
+  const shared = new Set(globals.filter((g) => g.value !== '').map((g) => g.key))
   const needed = (key: string) => used.includes(key) && !provided.has(key)
   // Variables that blocks use but nobody added. Typing a value adds them under the same id, which keeps the focus.
   const absent: Variable[] = used.filter((key) => needed(key) && !listed.has(key)).map((key) => {
@@ -98,31 +106,67 @@ function Variables() {
     while (variables.some((v) => v.id === id)) id += '-'
     return { id, key, value: '', secret: /password|secret|token|key/i.test(key) }
   })
+  const fromGlobal = used.filter((key) => shared.has(key) && !variables.some((v) => v.key === key && v.value !== ''))
+  const share = (v: Variable) => useStore.setState({ variables: variables.filter((x) => x.id !== v.id), globals: [...globals.filter((g) => g.key !== v.key), { ...v, id: uid() }] })
+  return <>
+    <Note>{t('Only %name can use these. Write them as {{name}} in any field.', { name })}</Note>
+    {fromGlobal.length > 0 && <button type="button" className="rounded-sm text-left text-xs wrap-anywhere text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={onGlobal}>{t('From Global:')} <span className="font-mono text-variable">{fromGlobal.join(', ')}</span></button>}
+    <VariableList variables={variables} absent={absent} needed={needed} onChange={(list) => useStore.setState({ variables: list })}
+      hint={(v) => shared.has(v.key) && (v.value ? t('Used instead of the global value') : t('Empty, so the global value is used'))}
+      action={(v) => !shared.has(v.key) && <IconButton icon={GlobeIcon} label={t('Make global, so every collection can use it')} className="text-muted-foreground" disabled={!v.key || !variables.includes(v)} onClick={() => share(v)} />} />
+  </>
+}
+
+function GlobalVariables() {
+  const globals = useStore((s) => s.globals)
+  return <>
+    <Note>{t('Every collection can use these. If a collection has its own variable with the same name, that one is used there.')}</Note>
+    <VariableList variables={globals} onChange={(list) => useStore.setState({ globals: list })}
+      confirmRemove={(name) => confirmAction({ title: t('Delete %name?', { name }), body: t('Every collection that uses this global variable loses its value. This cannot be undone.'), action: t('Delete variable') })} />
+  </>
+}
+
+type VariableListProps = {
+  variables: Variable[]
+  onChange: (list: Variable[]) => void
+  /** Rows for variables that are used but not added yet. */
+  absent?: Variable[]
+  needed?: (key: string) => boolean
+  hint?: (v: Variable) => string | false
+  action?: (v: Variable) => ReactNode
+  confirmRemove?: (name: string) => Promise<boolean>
+}
+function VariableList({ variables, onChange, absent = [], needed = () => false, hint, action, confirmRemove }: VariableListProps) {
+  const list = useRef<HTMLUListElement>(null)
   const empty = absent.length + variables.filter((v) => needed(v.key) && !v.value).length
-  const edit = (v: Variable, change: Partial<Variable>) => useStore.setState({
-    variables: listed.has(v.key) || variables.includes(v) ? variables.map((x) => (x.id === v.id ? { ...x, ...change } : x)) : [...variables, { ...v, ...change }],
-  })
+  const edit = (v: Variable, change: Partial<Variable>) => onChange(variables.some((x) => x.id === v.id) ? variables.map((x) => (x.id === v.id ? { ...x, ...change } : x)) : [...variables, { ...v, ...change }])
   const focus = (selector: string) => list.current?.querySelector<HTMLInputElement>(selector)?.focus()
   const add = () => {
-    if (variables.every((v) => v.key)) flushSync(() => useStore.setState({ variables: [...variables, { id: uid(), key: '', value: '', secret: false }] }))
+    if (variables.every((v) => v.key)) flushSync(() => onChange([...variables, { id: uid(), key: '', value: '', secret: false }]))
     focus('[data-name=""]')
   }
+  const remove = async (v: Variable) => {
+    if (v.key && v.value && confirmRemove && !(await confirmRemove(v.key))) return
+    onChange(variables.filter((x) => x.id !== v.id))
+  }
   return <>
-    <Note>{t('Starting values for this flow. Use them anywhere as {{name}}.')}</Note>
     {empty > 0 && <Button type="button" variant="outline" size="sm" className="justify-start text-destructive hover:text-destructive" onClick={() => focus('[data-empty]')}><CircleAlertIcon />{t('%n without a value', { n: empty })}</Button>}
     {variables.length + absent.length > 0 && <ul ref={list} className="divide-y rounded-lg border bg-card">
       {[...variables, ...absent].map((v) => {
         const name = v.key || t('variable')
         const isAbsent = !variables.includes(v)
         const isEmpty = !v.value && needed(v.key)
+        const note = hint?.(v)
         return (
           <li key={v.id} className="p-1">
             <div className="flex items-center">
-              <Input className={cn(bare, 'w-0 flex-1 font-semibold')} data-name={v.key} value={v.key} readOnly={isAbsent} aria-label={t('Variable name')} placeholder={t('name')} spellCheck={false} onChange={(e) => edit(v, { key: e.target.value.trim() })} />
+              <Input className={cn(bare, 'w-0 flex-1 font-semibold', needed(v.key) ? 'text-destructive' : 'text-variable')} data-name={v.key} value={v.key} readOnly={isAbsent} aria-label={t('Variable name')} placeholder={t('name')} spellCheck={false} onChange={(e) => edit(v, { key: e.target.value.trim() })} />
+              {action?.(v)}
               <IconButton icon={v.secret ? LockIcon : LockOpenIcon} label={v.secret ? t('Secret: hidden here, in history, reports and exports. Click to stop hiding it') : t('Hide the value as a secret')} className={v.secret ? 'text-primary' : 'text-muted-foreground'} disabled={isAbsent} onClick={() => edit(v, { secret: !v.secret })} />
-              <IconButton icon={Trash2Icon} label={t('Remove %name', { name })} className="text-muted-foreground" disabled={isAbsent} onClick={() => useStore.setState({ variables: variables.filter((x) => x.id !== v.id) })} />
+              <IconButton icon={Trash2Icon} label={t('Remove %name', { name })} className="text-muted-foreground" disabled={isAbsent} onClick={() => void remove(v)} />
             </div>
             <Input className={cn(bare, isEmpty && 'placeholder:text-destructive')} data-empty={isEmpty || undefined} value={v.value} type={v.secret ? 'password' : 'text'} autoComplete="off" aria-label={t('Value of %name', { name })} placeholder={isEmpty ? t('Enter a value') : t('value')} spellCheck={false} onChange={(e) => edit(v, { value: e.target.value })} />
+            {note && <p className="px-1.5 pb-1 text-xs text-muted-foreground">{note}</p>}
           </li>
         )
       })}
@@ -136,8 +180,9 @@ function History() {
   const viewing = useStore((s) => s.viewing?.id)
   const id = useStore((s) => s.id)
   const clear = async () => {
-    if (!(await confirmAction({ title: t('Clear run history?'), body: t('This deletes every saved run of this flow and cannot be undone.'), action: t('Clear history') }))) return
+    if (!(await confirmAction({ title: t('Clear run history?'), body: t('This deletes every saved run of this flow and the last response of each block. It cannot be undone.'), action: t('Clear history') }))) return
     await api.clearRuns(id)
+    useStore.setState({ lastSent: {} })
     await refreshRuns()
   }
   if (!id) return <Note>{t('Open a flow first.')}</Note>
