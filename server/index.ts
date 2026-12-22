@@ -2,15 +2,17 @@ import { createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize, sep } from 'node:path'
 import { runFlow } from '../shared/engine.ts'
-import { exportFlow, importFlow } from '../shared/flowfile.ts'
-import { editLibrary, keepEdits, type LibraryEdit } from '../shared/library.ts'
+import { exportFlow, importFlow, replaceFlow, unpackFlow } from '../shared/flowfile.ts'
+import { editLibrary, findTwin, keepEdits, relink, replacedBySpec, type LibraryEdit } from '../shared/library.ts'
 import { parseOpenApi } from '../shared/openapi.ts'
 import { parsePostman } from '../shared/postman.ts'
 import { redact } from '../shared/redact.ts'
 import { report, type ReportFormat } from '../shared/report.ts'
 import { previewSync, syncFlow } from '../shared/sync.ts'
-import type { Flow, RunEvent } from '../shared/types.ts'
+import { withGlobals } from '../shared/template.ts'
+import type { Flow, RunEvent, Variable } from '../shared/types.ts'
 import { errorMessage, folderPath, startDoc, uid } from '../shared/util.ts'
+import { validateFlow } from '../shared/validate.ts'
 import { openStore } from './db.ts'
 import { demoFlow, demoSpec, handleDemo } from './demo.ts'
 import { send } from './send.ts'
@@ -82,6 +84,12 @@ function checkFlow(f: Partial<Flow>): Flow {
   return { id: f.id, name: f.name.trim(), doc: d }
 }
 
+function checkVariables(list: unknown): Variable[] {
+  const ok = (v: Partial<Variable> | null) => typeof v?.id === 'string' && typeof v.key === 'string' && typeof v.value === 'string' && typeof v.secret === 'boolean'
+  if (!Array.isArray(list) || !list.every(ok)) throw new HttpError(400, 'The variables are incomplete.')
+  return list.map(({ id, key, value, secret }) => ({ id, key, value, secret }))
+}
+
 async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
   guard(req)
   const [, , area, id, action] = url.pathname.split('/')
@@ -99,7 +107,8 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
 
   switch (route) {
     case 'GET state':
-      return reply({ flows: store.flowList(), collections: store.collections() })
+      return reply({ flows: store.flowList(), collections: store.collections(), globals: store.globals() })
+    case 'PUT globals': return store.saveGlobals(checkVariables((await body()).variables)), reply({ ok: true })
     case 'GET flows/:id': return reply(need(store.flow(id)))
     case 'PUT flows/:id': {
       const flow = checkFlow({ ...(await body()), id })
@@ -116,26 +125,45 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     case 'DELETE flows/:id': return store.remove(id), reply({ ok: true })
     case 'GET flows/:id/export': {
       const f = need(store.flow(id))
-      return download(`${f.name.replace(/[\\/:*?"<>|]/g, '-')}.json`, 'application/json', exportFlow(f))
+      return download(`${f.name.replace(/[\\/:*?"<>|]/g, '-')}.json`, 'application/json', exportFlow(f, store.collections(), store.globals()))
     }
     case 'GET flows/:id/runs': return reply(store.runs(id))
+    case 'GET flows/:id/responses': return reply(store.responses(id))
     case 'DELETE flows/:id/runs': return store.deleteRuns(id), reply({ ok: true })
     case 'POST flow-import': {
-      const { text } = await body()
-      let flow: Flow
-      try { flow = importFlow(String(text)) } catch (e) { throw new HttpError(422, errorMessage(e)) }
-      return reply(store.create(flow))
+      const { text, collectionId } = await body()
+      const { broken, errors } = validateFlow(String(text), store.globals())
+      if (broken) throw new HttpError(422, errors[0])
+      const given = importFlow(String(text))
+      if (collectionId) {
+        const { id: into, sourceUrl, updatedAt: _, ...old } = need(store.collection(String(collectionId)))
+        const current = need(store.flow(need(store.flowList().find((f) => f.collectionId === into)).id))
+        const { flow, ops } = replaceFlow(current, { ...old, id: into, sourceUrl, updatedAt: '' }, given)
+        store.transaction(() => { store.saveCollection({ ...old, ops }, sourceUrl, into); store.saveFlow(flow) })
+        return reply(flow)
+      }
+      const id = uid()
+      const { flow, content } = unpackFlow({ ...given, name: store.freeName(given.name) }, id)
+      return reply(store.create(flow, content, null, '', id))
     }
+    // Takes the file itself, so an agent in another project can check its work.
+    case 'POST flow-validate': return reply(validateFlow((await readBody(req)).toString(), store.globals()))
     case 'POST flows/:id/run': {
       const { only, vars } = (await body()) as { only?: string; vars?: Record<string, unknown> }
       const flow = need(store.flow(id))
+      const doc = { ...flow.doc, variables: withGlobals(flow.doc.variables, store.globals()) }
       const abort = new AbortController()
       res.on('close', () => abort.abort(new Error('Stopped')))
       res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' })
       const write = (e: RunEvent) => { if (!res.destroyed) res.write(`${JSON.stringify(e)}\n`) }
-      const result = await runFlow({ doc: flow.doc, send, emit: write, signal: abort.signal, only, vars })
+      const result = await runFlow({ doc, send, emit: write, signal: abort.signal, only, vars })
       // The flow may have been deleted while it was running.
-      const runId = !only && store.flow(id) ? store.saveRun(flow, redact(result, flow.doc.variables), 'app') : undefined
+      let runId: string | undefined
+      if (store.flow(id)) {
+        const safe = redact(result, doc.variables)
+        if (only) store.keepResponses(flow, safe)
+        else runId = store.saveRun(flow, safe, 'app')
+      }
       write({ type: 'end', result: { ...result, steps: [] }, runId })
       return void res.end()
     }
@@ -157,12 +185,21 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       const input = (await body()) as ImportInput
       const { old, text, next: spec } = await loadImport(input)
       const next = keepEdits(old, spec)
-      if (id === 'preview') return reply({ preview: previewSync(old, next, store.flows()), text })
+      const replaced = replacedBySpec(old, spec)
+      if (id === 'preview') {
+        const twin = old ? undefined : findTwin(next.ops.map((o) => o.request), { url: input.url }, store.collections(), store.flowList())
+        const before = old && { ...old, ops: old.ops.filter((o) => !replaced.has(o.opKey)) }
+        return reply({ preview: previewSync(before, next, store.flows()), text, twin: twin?.collection.id })
+      }
       if (id !== 'apply') break
-      if (!old) return reply({ flowId: store.create({ id: uid(), name: next.name, doc: startDoc() }, next, input.url || null).id, updatedFlows: [] })
+      if (!old) return reply({ flowId: store.create({ id: uid(), name: store.freeName(next.name), doc: startDoc() }, next, input.url || null).id, updatedFlows: [] })
       const updated = store.transaction(() => {
         store.saveCollection(next, input.url || old.sourceUrl, old.id)
-        const flows = store.flows().map((f) => syncFlow(f, old.id, { ...next, ops: [...next.ops, ...(next.deleted ?? [])] })).filter((f) => f !== undefined)
+        const flows = store.flows().flatMap((f) => {
+          const linked = replaced.size ? relink(f, old.id, replaced) : f
+          const synced = syncFlow(linked, old.id, { ...next, ops: [...next.ops, ...(next.deleted ?? [])] }) ?? linked
+          return synced !== linked || JSON.stringify(linked) !== JSON.stringify(f) ? [synced] : []
+        })
         for (const f of flows) store.saveFlow(f)
         return flows.map((f) => f.id)
       })
@@ -202,7 +239,8 @@ const server = createServer(async (req, res) => {
     res.writeHead(status, { 'content-type': 'application/json' }).end(JSON.stringify({ error: errorMessage(e) }))
   }
 })
-const vite = dev ? await (await import('vite')).createServer({ root, appType: 'spa', server: { middlewareMode: true, hmr: { server } } }) : undefined
+// The default loader writes a file on each start, which would make `node --watch` restart without end.
+const vite = dev ? await (await import('vite')).createServer({ root, configLoader: 'native', appType: 'spa', server: { middlewareMode: true, hmr: { server } } }) : undefined
 
 server.on('error', (e: NodeJS.ErrnoException) => {
   console.error(e.code === 'EADDRINUSE' ? `Port ${port} is already in use. Set another one with the PORT environment variable.` : e)

@@ -1,6 +1,9 @@
-import type { Body, FlowDoc, KV, RequestData, RequestSpec } from './types.ts'
+import type { Body, FlowDoc, KV, RequestData, RequestSpec, Step } from './types.ts'
 
 /** The contents of a new flow. */
+/** Whether a request really went out and ended, so its result replaces the one before. */
+export const wasSent = (s: Step) => s.kind === 'request' && s.request !== undefined && s.status !== 'running' && s.error !== 'Stopped'
+
 export const startDoc = (): FlowDoc => ({ nodes: [{ id: 'start', type: 'start', position: { x: 0, y: 120 }, data: { kind: 'start' } }], edges: [], variables: [], parallel: false })
 /** "Orders/ Admin " becomes "Orders / Admin". */
 export const folderPath = (text: string) => text.split('/').map((x) => x.trim()).filter(Boolean).join(' / ')

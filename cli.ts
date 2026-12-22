@@ -8,14 +8,17 @@ import { runFlow } from './shared/engine.ts'
 import { exportFlow, importFlow } from './shared/flowfile.ts'
 import { redact } from './shared/redact.ts'
 import { report, type ReportFormat } from './shared/report.ts'
+import { withGlobals } from './shared/template.ts'
 import type { Flow } from './shared/types.ts'
 import { errorMessage } from './shared/util.ts'
+import { validateFlow } from './shared/validate.ts'
 
 const HELP = `Usage:
   flowprobe list
   flowprobe run <flow name or id> [options]
   flowprobe run --file <flow.json> [options]
   flowprobe export <flow name or id> <file.json>
+  flowprobe validate <flow.json>    Check a flow file without sending anything
 
 Options:
   --var name=value     Set a variable (repeatable). FLOWPROBE_VAR_<name> also works.
@@ -55,9 +58,19 @@ async function main(): Promise<number> {
   }
   if (command === 'export') {
     if (!name || !out) throw new Error('Give a flow and a file to write.')
-    writeFileSync(out, exportFlow(find(openDb().flows())))
+    const store = openDb()
+    writeFileSync(out, exportFlow(find(store.flows()), store.collections(), store.globals()))
     console.log(`Saved ${out}. Secret values were left out.`)
     return 0
+  }
+  if (command === 'validate') {
+    if (!name) throw new Error('Give a flow file to check.')
+    const { errors, warnings } = validateFlow(readFileSync(name, 'utf8'))
+    for (const e of errors) console.log(`  ✗ ${e}`)
+    for (const w of warnings) console.log(`  ! ${w}`)
+    const count = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+    console.log(`${errors.length ? 'Not valid' : 'Valid'}: ${count(errors.length, 'error')}, ${count(warnings.length, 'warning')}`)
+    return errors.length ? 1 : 0
   }
   if (command !== 'run' || (!name && !values.file)) return console.error(HELP), 2
 
@@ -72,8 +85,9 @@ async function main(): Promise<number> {
 
   const store = values.file ? undefined : openDb()
   const flow = store ? find(store.flows()) : importFlow(readFileSync(values.file!, 'utf8'))
+  const doc = { ...flow.doc, variables: withGlobals(flow.doc.variables, store?.globals() ?? []) }
   // Environment variable names are upper-cased on Windows, so match them loosely.
-  for (const v of flow.doc.variables) {
+  for (const v of doc.variables) {
     const hit = Object.keys(vars).find((k) => k !== v.key && k.toLowerCase() === v.key.toLowerCase())
     if (hit && !(v.key in vars)) vars[v.key] = vars[hit]
   }
@@ -82,7 +96,7 @@ async function main(): Promise<number> {
   process.once('SIGINT', () => abort.abort(new Error('Stopped')))
   console.log(flow.name)
   const result = await runFlow({
-    doc: flow.doc, send, vars, signal: abort.signal,
+    doc, send, vars, signal: abort.signal,
     emit: (e) => {
       if (e.type !== 'step' || e.step.status === 'running') return
       const s = e.step
@@ -95,7 +109,7 @@ async function main(): Promise<number> {
   const failed = result.steps.filter((s) => s.status === 'fail').length
   console.log(`\n${result.status === 'passed' ? 'Passed' : result.status === 'failed' ? 'Failed' : 'Stopped'}: ${result.steps.length - failed} of ${result.steps.length} steps passed in ${result.durationMs} ms`)
 
-  const safe = redact(result, flow.doc.variables.map((v) => (v.key in vars ? { ...v, value: vars[v.key] } : v)))
+  const safe = redact(result, doc.variables.map((v) => (v.key in vars ? { ...v, value: vars[v.key] } : v)))
   for (const f of values.report) writeFileSync(f, report(FORMATS[extname(f)], flow.name, safe))
   store?.saveRun(flow, safe, 'cli')
   return result.status === 'passed' ? 0 : 1

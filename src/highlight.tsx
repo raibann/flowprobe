@@ -3,7 +3,7 @@ import { cn } from '@/lib/utils'
 import { tokens, type Token } from '../shared/json.ts'
 import { providedVariables } from '../shared/template.ts'
 import { mono } from './controls.tsx'
-import { useStore } from './store.ts'
+import { useAllVariables, useStore } from './store.ts'
 import { useSuggestions } from './suggest.tsx'
 
 const COLORS: Partial<Record<Token['type'], string>> = { key: 'text-json-key', string: 'text-json-string', number: 'text-json-number', word: 'text-json-word' }
@@ -13,7 +13,7 @@ const MAX_COLORED = 150_000
 /** Text with its {{variables}} colored: red when nothing in the flow sets them. With `json`, the rest is colored as JSON. */
 export function Highlight({ text, json, variables = true }: { text: string; json?: boolean; variables?: boolean }) {
   const nodes = useStore((s) => s.nodes)
-  const list = useStore((s) => s.variables)
+  const list = useAllVariables()
   const provided = useMemo(() => providedVariables({ nodes, variables: list }), [nodes, list])
   if (text.length > MAX_COLORED) return text
   const withVariables = (part: string): ReactNode => !variables || !part.includes('{{') ? part : part.split(/(\{\{[^{}]+\}\})/).map((x, i) => {

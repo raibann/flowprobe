@@ -81,6 +81,23 @@ export function Labeled({ label, hint, children }: { label: string; hint?: strin
 const METHOD: Record<string, string> = { GET: 'text-success!', POST: 'text-method-post!', PUT: 'text-method-put!', PATCH: 'text-method-put!', DELETE: 'text-destructive!' }
 export const methodColor = (m: string) => METHOD[m] ?? 'text-muted-foreground!'
 export const Method = ({ name, className }: { name: string; className?: string }) => <b className={cn('font-mono text-[11px] font-semibold', methodColor(name), className)}>{name}</b>
+/** Asks whether an import updates a collection that is already there. */
+export function IntoChoice({ title = t('You already have this API'), name, note, other = t('Keeps both, so you will see this API twice.'), update, disabled, onChange }: { title?: string; name: string; note: string; other?: string; update: boolean; disabled?: boolean; onChange: (update: boolean) => void }) {
+  const group = useId()
+  const row = (value: boolean, label: string, hint: string) => (
+    <label className={cn('flex cursor-pointer gap-2.5 rounded-lg border p-2.5 text-sm has-focus-visible:ring-3 has-focus-visible:ring-ring/50', update === value ? 'border-primary bg-primary/10' : 'hover:bg-muted')}>
+      <input type="radio" name={group} className="mt-0.5 size-4 shrink-0 accent-primary outline-none" checked={update === value} disabled={disabled} onChange={() => onChange(value)} />
+      <span className="min-w-0"><span className="block font-medium wrap-anywhere">{label}</span><span className="block text-xs text-muted-foreground">{hint}</span></span>
+    </label>
+  )
+  return (
+    <fieldset className="flex min-w-0 flex-col gap-2">
+      <legend className="mb-2 text-sm font-semibold">{title}</legend>
+      {row(true, t('Update %name', { name }), note)}
+      {row(false, t('Add a new collection'), other)}
+    </fieldset>
+  )
+}
 export const Note = ({ children }: { children: ReactNode }) => <p className="text-sm text-muted-foreground">{children}</p>
 export const Problem = ({ children }: { children: ReactNode }) => <p role="alert" className="text-sm wrap-anywhere text-destructive">{children}</p>
 export const Heading = ({ children }: { children: ReactNode }) => <h3 className="text-sm font-semibold">{children}</h3>
@@ -91,6 +108,18 @@ const useQuestion = create<{ open: boolean; ask: Question; answer: (yes: boolean
 /** Asks before a destructive action. Resolves to false when dismissed. */
 export const confirmAction = (ask: Question) =>
   new Promise<boolean>((resolve) => useQuestion.setState({ open: true, ask, answer: (yes) => { useQuestion.setState({ open: false }); resolve(yes) } }))
+
+/** Asks before blocks are deleted, by name. Says no while a question is already open, such as when Delete is pressed twice. */
+export async function confirmDeleteBlocks(names: string[]): Promise<boolean> {
+  if (useQuestion.getState().open) return false
+  const one = names.length === 1
+  const list = names.slice(0, 3).join(', ') + (names.length > 3 ? ` +${names.length - 3}` : '')
+  return confirmAction({
+    title: one ? t('Delete %name?', { name: names[0] }) : t('Delete %n blocks?', { n: names.length }),
+    body: one ? t('Its settings and connections are deleted too. Press Ctrl+Z to undo.') : t('%list. Their settings and connections are deleted too. Press Ctrl+Z to undo.', { list }),
+    action: one ? t('Delete block') : t('Delete blocks'),
+  })
+}
 
 export function ConfirmHost() {
   useLang()

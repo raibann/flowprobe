@@ -1,4 +1,4 @@
-import { AlignLeftIcon, CopyIcon, Trash2Icon, XIcon } from 'lucide-react'
+import { AlignLeftIcon, CheckIcon, CopyIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -7,10 +7,10 @@ import { cn } from '@/lib/utils'
 import type { Body, Check, NodeData, Op, RequestData, RequestSpec, Save, Step } from '../shared/types.ts'
 import { badLine, formatJson } from '../shared/json.ts'
 import { uid } from '../shared/util.ts'
-import { AddButton, Choice, Code, Heading, IconButton, KVEditor, Labeled, Note, Problem, ResizeHandle, methodColor, mono, ms } from './controls.tsx'
+import { AddButton, Choice, Code, Heading, IconButton, KVEditor, Labeled, Note, Problem, ResizeHandle, confirmDeleteBlocks, methodColor, mono, ms } from './controls.tsx'
 import { CodeArea, CodeInput, Highlight } from './highlight.tsx'
-import { t, translated, type Key } from './i18n.ts'
-import { attempt, duplicate, patch, removeNode, run, useStore } from './store.ts'
+import { dateTime, t, translated, type Key } from './i18n.ts'
+import { attempt, duplicate, notify, patch, removeNode, run, useStore } from './store.ts'
 
 const OPS: [Op, Key][] = [['eq', 'equals'], ['neq', 'does not equal'], ['contains', 'contains'], ['exists', 'exists'], ['missing', 'is missing'], ['lt', 'is less than'], ['gt', 'is greater than'], ['matches', 'matches regex']]
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => [m, m] as const)
@@ -41,7 +41,7 @@ export function Inspector() {
       <header className="flex items-center gap-0.5 p-2 pb-1">
         <Input className="flex-1 border-transparent px-2 font-semibold md:text-[15px] dark:bg-transparent" value={data.name} aria-label={t('Block name')} onChange={(e) => patch(id, { name: e.target.value })} />
         <IconButton icon={CopyIcon} label={t('Duplicate block')} onClick={() => duplicate(id)} />
-        <IconButton icon={Trash2Icon} label={t('Delete block')} onClick={() => removeNode(id)} />
+        <IconButton icon={Trash2Icon} label={t('Delete block')} onClick={async () => { if (await confirmDeleteBlocks([data.name])) removeNode(id) }} />
         <IconButton icon={XIcon} label={t('Close settings')} onClick={() => useStore.setState((s) => ({ selected: null, nodes: s.nodes.map((n) => ({ ...n, selected: false })) }))} />
       </header>
       {data.kind === 'request' ? <RequestEditor key={id} id={id} data={data} running={running} /> : <LogicEditor id={id} data={data} />}
@@ -73,6 +73,11 @@ function LogicEditor({ id, data }: { id: string; data: Exclude<NodeData, { kind:
 function RequestEditor({ id, data, running }: { id: string; data: RequestData; running: boolean }) {
   const [tab, setTab] = useState('request')
   const steps = useStore((s) => s.steps)
+  const viewing = useStore((s) => s.viewing)
+  const last = useStore((s) => s.lastSent[id])
+  const now = steps.filter((s) => s.nodeId === id)
+  // An older run from the history shows only what happened in that run.
+  const earlier = !now.length && !viewing ? last : undefined
   const r = data.request
   const edit = (change: Partial<RequestSpec>) => patch<RequestData>(id, { request: { ...r, ...change } })
   const body = (change: Partial<Body>) => edit({ body: { ...r.body, ...change } })
@@ -104,7 +109,7 @@ function RequestEditor({ id, data, running }: { id: string; data: RequestData; r
       </TabsContent>
       <TabsContent value="checks" className={cn(pane, 'border-t')}><Checks list={data.checks} onChange={(checks) => patch<RequestData>(id, { checks })} /></TabsContent>
       <TabsContent value="saves" className={cn(pane, 'border-t')}><Saves list={data.saves} onChange={(saves) => patch<RequestData>(id, { saves })} /></TabsContent>
-      <TabsContent value="response" className={cn(pane, 'border-t')}><Response steps={steps.filter((s) => s.nodeId === id)} /></TabsContent>
+      <TabsContent value="response" className={cn(pane, 'border-t')}><Response steps={earlier?.steps ?? now} from={earlier?.at} /></TabsContent>
     </Tabs>
   </>
 }
@@ -134,9 +139,10 @@ function JsonEditor({ value, onChange }: { value: string; onChange: (text: strin
   )
 }
 
+const indented = (text: string) => (/^\s*[[{]/.test(text) && !badLine(text) ? formatJson(text) : undefined)
 /** Indents and colors a body when it is JSON. Any other text is shown as it is. */
 function BodyText({ text }: { text: string }) {
-  const json = useMemo(() => (/^\s*[[{]/.test(text) && !badLine(text) ? formatJson(text) : undefined), [text])
+  const json = useMemo(() => indented(text), [text])
   return <Highlight text={json ?? text} json={json !== undefined} variables={false} />
 }
 
@@ -179,14 +185,39 @@ function Saves({ list, onChange }: { list: Save[]; onChange: (l: Save[]) => void
   </>
 }
 
-function Response({ steps }: { steps: Step[] }) {
+/** Text with a button that copies it. The button stays in its corner while the text scrolls. */
+function Copyable({ text, label, children }: { text: () => string; label: string; children: ReactNode }) {
+  const [copied, setCopied] = useState(false)
+  useEffect(() => {
+    if (!copied) return
+    const timer = setTimeout(() => setCopied(false), 1500)
+    return () => clearTimeout(timer)
+  }, [copied])
+  const copy = async () => {
+    try {
+      await navigator.clipboard.writeText(text())
+      setCopied(true)
+    } catch { notify(t('Could not copy. Select the text and press Ctrl+C.'), true) }
+  }
+  return (
+    <div className="relative [&>pre]:min-h-9 [&>pre]:pr-11">
+      <Code>{children}</Code>
+      <IconButton icon={copied ? CheckIcon : CopyIcon} label={copied ? t('Copied') : label} className={cn('absolute top-1 right-3 bg-canvas', copied ? 'text-success' : 'text-muted-foreground')} onClick={() => void copy()} />
+    </div>
+  )
+}
+
+/** `from` is set when the steps are not part of the run on screen. */
+function Response({ steps, from }: { steps: Step[]; from?: string }) {
   const [index, setIndex] = useState(-1)
   useEffect(() => setIndex(-1), [steps.length])
   const step = steps.at(index)
   if (!step) return <Note>{t('No response yet. Press Send to run this block, or run the whole flow.')}</Note>
   const { response, request } = step
   const type = response?.headers.find(([k]) => k === 'content-type')?.[1] ?? ''
+  const headerText = (list: [string, string][]) => list.map(([k, v]) => `${k}: ${v}`).join('\n')
   return <>
+    {from && <Note>{t('Last response, from %date', { date: dateTime(from) })}</Note>}
     {steps.length > 1 && <Labeled label={t('Iteration')}>{(f) => <Choice id={f} value={String(index < 0 ? steps.length - 1 : index)} options={steps.map((s, i) => [String(i), s.status === 'fail' ? t('%n (failed)', { n: s.iteration ?? i + 1 }) : String(s.iteration ?? i + 1)] as const)} onChange={(v) => setIndex(Number(v))} />}</Labeled>}
     {step.status === 'running' && <Note>{t('Waiting for the response…')}</Note>}
     {response && <p className="text-sm"><b className={cn('font-semibold', response.status < 400 ? 'text-success' : 'text-destructive')}>{response.status} {response.statusText}</b> {ms(step.durationMs)} · {t('%n bytes', { n: response.size.toLocaleString() })}</p>}
@@ -199,13 +230,13 @@ function Response({ steps }: { steps: Step[] }) {
       <Heading>{t('Body')}</Heading>
       {response.base64
         ? /^image\/(png|jpeg|gif|webp)/.test(type) ? <img className="max-w-full min-w-12 self-start border [image-rendering:pixelated]" alt="Response" src={`data:${type.split(';')[0]};base64,${response.base64}`} /> : <Note>{t('Binary content (%type)', { type })}</Note>
-        : <Code>{response.body ? <BodyText text={response.body} /> : t('(empty)')}</Code>}
-      <More title={t('Response headers')}>{response.headers.map(([k, v]) => `${k}: ${v}`).join('\n')}</More>
+        : response.body ? <Copyable label={t('Copy body')} text={() => indented(response.body) ?? response.body}><BodyText text={response.body} /></Copyable> : <Code>{t('(empty)')}</Code>}
+      <More title={t('Response headers')} label={t('Copy headers')} text={() => headerText(response.headers)}>{headerText(response.headers)}</More>
     </>}
-    {request && <More title={t('Sent request')}><b className={cn('font-semibold', methodColor(request.method))}>{request.method}</b>{` ${request.url}\n${request.headers.map(([k, v]) => `${k}: ${v}`).join('\n')}`}{request.body && <>{'\n\n'}<BodyText text={request.body} /></>}</More>}
+    {request && <More title={t('Sent request')} label={t('Copy sent request')} text={() => `${request.method} ${request.url}\n${headerText(request.headers)}${request.body ? `\n\n${indented(request.body) ?? request.body}` : ''}`.trimEnd()}><b className={cn('font-semibold', methodColor(request.method))}>{request.method}</b>{` ${request.url}\n${headerText(request.headers)}`}{request.body && <>{'\n\n'}<BodyText text={request.body} /></>}</More>}
   </>
 }
 
-const More = ({ title, children }: { title: string; children: ReactNode }) => (
-  <details className="text-sm"><summary className="mb-1.5 cursor-pointer font-medium">{title}</summary><Code>{children}</Code></details>
+const More = ({ title, ...rest }: { title: string; label: string; text: () => string; children: ReactNode }) => (
+  <details className="text-sm"><summary className="mb-1.5 cursor-pointer font-medium">{title}</summary><Copyable {...rest} /></details>
 )

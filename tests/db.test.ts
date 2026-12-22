@@ -114,3 +114,39 @@ test('a collection cannot have two flows', () => {
   expect(() => s.create(flow('b', 'B'), undefined, null, '', 'ca')).toThrow()
   expect(s.flowList()).toHaveLength(1)
 })
+
+test('global variables are kept apart from flows', () => {
+  const s = openStore(':memory:')
+  expect(s.globals()).toEqual([])
+  const list = [{ id: 'g', key: 'apiKey', value: 'k', secret: true }]
+  s.saveGlobals([])
+  s.saveGlobals(list)
+  s.create(flow('a', 'A'))
+  s.remove('a')
+  expect(s.globals()).toEqual(list)
+  s.close()
+})
+
+test('each block keeps its last response until it is sent again', () => {
+  const s = openStore(':memory:')
+  const block = (id: string) => ({ id, type: 'request' as const, position: { x: 0, y: 0 }, data: requestNode(id, emptyRequest()) })
+  const f = { ...flow('a', 'A'), doc: { ...flow('a', 'A').doc, nodes: [block('x'), block('y')] } }
+  s.create(f)
+  const step = (nodeId: string, body: string, extra: object = {}) => ({
+    id: body, nodeId, name: nodeId, kind: 'request' as const, status: 'success' as const, durationMs: 1,
+    request: { method: 'GET', url: 'http://h', headers: [] }, response: { status: 200, statusText: '', headers: [], body, size: 1 }, ...extra,
+  })
+  const bodies = () => Object.fromEntries(Object.entries(s.responses('a')).map(([k, v]) => [k, v.steps.map((x) => x.response?.body)]))
+  s.saveRun(f, { ...result('passed', '2026-01-01'), steps: [step('x', 'x1'), step('x', 'x2'), step('y', 'y1')] }, 'app')
+  s.keepResponses(f, { ...result('passed', '2026-01-02'), steps: [step('y', 'y2')] })
+  expect(bodies()).toEqual({ x: ['x1', 'x2'], y: ['y2'] })
+  expect(s.responses('a').y.at).toBe('2026-01-02')
+  // Neither was sent: one had a missing variable, the other was stopped.
+  s.keepResponses(f, { ...result('failed', '2026-01-03'), steps: [step('x', '', { request: undefined }), step('y', '', { error: 'Stopped' })] })
+  expect(bodies()).toEqual({ x: ['x1', 'x2'], y: ['y2'] })
+  s.keepResponses({ ...f, doc: { ...f.doc, nodes: [block('x')] } }, result('passed', '2026-01-04'))
+  expect(Object.keys(bodies())).toEqual(['x'])
+  s.deleteRuns('a')
+  expect(bodies()).toEqual({})
+  s.close()
+})

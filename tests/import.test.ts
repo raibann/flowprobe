@@ -2,11 +2,13 @@ import { describe, expect, it } from 'vitest'
 import { demoFlow, demoSpec } from '../server/demo.ts'
 import { openStore } from '../server/db.ts'
 import { parseCurl } from '../shared/curl.ts'
-import { exportFlow, importFlow } from '../shared/flowfile.ts'
+import { exportFlow, folderFromUrl, importFlow, unpackFlow } from '../shared/flowfile.ts'
 import { parseOpenApi } from '../shared/openapi.ts'
 import { parsePostman } from '../shared/postman.ts'
-import { previewSync, syncFlow } from '../shared/sync.ts'
-import type { RequestData } from '../shared/types.ts'
+import { blocksOf, previewSync, syncFlow } from '../shared/sync.ts'
+import { keepEdits } from '../shared/library.ts'
+import type { Flow, FlowNode, RequestData } from '../shared/types.ts'
+import { emptyRequest, requestNode } from '../shared/util.ts'
 
 const v1 = parseOpenApi(JSON.stringify(demoSpec('http://h', false)))
 const v2 = parseOpenApi(JSON.stringify(demoSpec('http://h', true)))
@@ -103,4 +105,50 @@ it('round-trips flows through files and the database, without secrets in files',
   db.remove('demo')
   expect(db.run(id)).toBeUndefined()
   db.close()
+})
+
+describe('requests of an imported flow file', () => {
+  const block = (id: string, method: string, url: string, extra: object = {}): FlowNode =>
+    ({ id, type: 'request', position: { x: 0, y: 0 }, data: requestNode(id, { ...emptyRequest(), method, url }, extra) })
+  const flow = (nodes: FlowNode[]): Flow => ({ id: 'f', name: 'F', doc: { nodes, edges: [], parallel: false, variables: [{ id: '1', key: 'key', value: 'hunter2', secret: true }] } })
+
+  it('go into folders, once per endpoint, and stay linked to their blocks', () => {
+    const { flow: out, content } = unpackFlow(flow([
+      block('Log in', 'POST', '{{baseUrl}}/api/v1/auth/login', { folder: 'Users/ Auth', ref: { collectionId: 'elsewhere', opKey: 'x' }, missing: true }),
+      block('Wrong password', 'POST', '{{baseUrl}}/api/v1/auth/login?x=1'),
+      block('Items', 'GET', 'https://a.example/order-items/{{id}}'),
+    ]), 'c')
+    expect(content.ops.map((o) => [o.folder, o.name, o.own])).toEqual([['Users / Auth', 'Log in', true], ['Order items', 'Items', true]])
+    const data = out.doc.nodes.map((n) => n.data as RequestData)
+    expect(data.map((d) => d.ref)).toEqual([0, 0, 1].map((i) => ({ collectionId: 'c', opKey: content.ops[i].opKey })))
+    expect(data[0]).not.toHaveProperty('folder')
+    expect(data[0]).not.toHaveProperty('missing')
+    expect(JSON.stringify(content)).not.toContain('hunter2')
+    // A later sync leaves these requests and their blocks alone.
+    expect(syncFlow(out, 'c', keepEdits(content, { ...content, ops: [] }))).toBeUndefined()
+  })
+  it('keep their folders when the flow is exported again', () => {
+    const { flow: out, content } = unpackFlow(flow([block('A', 'GET', '{{baseUrl}}/a', { folder: 'One / Two' }), block('B', 'GET', '{{baseUrl}}/b', { folder: '' })]), 'c')
+    const again = importFlow(exportFlow(out, [{ ...content, id: 'c', sourceUrl: null, updatedAt: '' }]))
+    expect(unpackFlow(again, 'd').content.ops[0].folder).toBe('One / Two')
+  })
+  it('get a folder from the URL when the file has none', () => {
+    expect(['{{baseUrl}}/open-api/v2/facilities/update', 'http://x:3000/health', '{{baseUrl}}', '{{baseUrl}}/{{id}}/pay_now?a=b'].map(folderFromUrl)).toEqual(['Facilities', 'Health', '', 'Pay now'])
+  })
+})
+
+it('finds the blocks that already send a request', () => {
+  const c = { ...v1, id: 'c1', sourceUrl: null, updatedAt: '' }
+  const op = c.ops.find((o) => o.request.url.includes('{{') && o.request.method === 'PUT')!
+  const at = (id: string, method: string, url: string, extra: object = {}): FlowNode => ({ id, type: 'request', position: { x: 0, y: 0 }, data: requestNode(id, { ...emptyRequest(), method, url }, extra) })
+  const path = op.request.url.replace('{{baseUrl}}', '').replace(/\{\{[^{}]+\}\}/g, '{{other}}')
+  const nodes = [
+    at('linked', 'GET', 'http://edited', { ref: { collectionId: 'c1', opKey: op.opKey } }),
+    at('unlinked', 'PUT', `http://h${path}?x=1`),
+    at('other method', 'GET', `http://h${path}`),
+    at('other collection', 'PUT', `http://h${path}`, { ref: { collectionId: 'c2', opKey: op.opKey } }),
+  ]
+  expect(blocksOf(c, op, 'c1', nodes).map((n) => n.id)).toEqual(['linked', 'unlinked'])
+  // In the flow of another API, the same path is not the same request.
+  expect(blocksOf(c, op, 'c2', nodes).map((n) => n.id)).toEqual(['linked'])
 })

@@ -1,10 +1,13 @@
 import type { Connection, EdgeChangeset, NodeChangeset } from '@xyflow/react'
+import { useMemo } from 'react'
 import { toast } from 'sonner'
 import { create } from 'zustand'
-import type { Collection, Flow, FlowEdge, FlowInfo, FlowNode, ImportedOp, NodeData, RunResult, RunSummary, Step, Variable } from '../shared/types.ts'
+import type { Collection, Flow, FlowEdge, FlowInfo, FlowNode, ImportedOp, LastSent, NodeData, RunResult, RunSummary, Step, Variable } from '../shared/types.ts'
 import type { LibraryEdit } from '../shared/library.ts'
-import { placeOp } from '../shared/sync.ts'
-import { errorMessage, requestNode, uid } from '../shared/util.ts'
+import { blocksOf, placeOp } from '../shared/sync.ts'
+import { arrange } from '../shared/layout.ts'
+import { withGlobals } from '../shared/template.ts'
+import { errorMessage, requestNode, uid, wasSent } from '../shared/util.ts'
 import { api } from './api.ts'
 import { t } from './i18n.ts'
 
@@ -21,6 +24,8 @@ type OpenFlow = {
   parallel: boolean
   selected: string | null
   steps: Step[]
+  /** The last response of each request block, by block id. It stays until the block is sent again. */
+  lastSent: Record<string, LastSent>
   summary: Summary | null
   /** Set while an older run is shown. */
   viewing: RunSummary | null
@@ -36,6 +41,8 @@ type State = OpenFlow & {
   ready: boolean
   flows: FlowInfo[]
   collections: Collection[]
+  /** Variables that every collection can use. */
+  globals: Variable[]
   /** Ids of the open tabs, from left to right. */
   tabs: string[]
   parked: Record<string, OpenFlow>
@@ -43,9 +50,9 @@ type State = OpenFlow & {
 
 const blank: OpenFlow = {
   id: '', name: '', nodes: [], edges: [], variables: [], parallel: false,
-  selected: null, steps: [], summary: null, viewing: null, runId: null, running: null, runs: [], saving: 'saved', undo: [],
+  selected: null, steps: [], lastSent: {}, summary: null, viewing: null, runId: null, running: null, runs: [], saving: 'saved', undo: [],
 }
-export const useStore = create<State>(() => ({ ...blank, ready: false, flows: [], collections: [], tabs: [], parked: {} }))
+export const useStore = create<State>(() => ({ ...blank, ready: false, flows: [], collections: [], globals: [], tabs: [], parked: {} }))
 const set = useStore.setState
 const get = useStore.getState
 
@@ -100,8 +107,35 @@ useStore.subscribe((s, p) => {
   clearTimeout(saveTimers.get(id))
   saveTimers.set(id, setTimeout(() => void attempt(() => flush(id)), 600))
 })
+
+let savedGlobals = '[]'
+let globalsTimer: ReturnType<typeof setTimeout> | undefined
+const globalsChanged = () => JSON.stringify(get().globals) !== savedGlobals
+async function flushGlobals() {
+  clearTimeout(globalsTimer)
+  if (!globalsChanged()) return
+  const { globals } = get()
+  await api.saveGlobals(globals)
+  savedGlobals = JSON.stringify(globals)
+}
+useStore.subscribe((s, p) => {
+  if (s.globals === p.globals) return
+  clearTimeout(globalsTimer)
+  globalsTimer = setTimeout(() => void attempt(flushGlobals), 600)
+})
+/** The variables the open flow runs with: its own and the global ones. */
+export function useAllVariables() {
+  const own = useStore((s) => s.variables)
+  const globals = useStore((s) => s.globals)
+  return useMemo(() => withGlobals(own, globals), [own, globals])
+}
+
 window.addEventListener('beforeunload', (e) => {
   const s = get()
+  if (globalsChanged()) {
+    void attempt(flushGlobals)
+    e.preventDefault()
+  }
   for (const f of [s, ...Object.values(s.parked)]) {
     if (!f.id || JSON.stringify(toFlow(f)) === lastSaved.get(f.id)) continue
     void attempt(() => flush(f.id))
@@ -130,13 +164,18 @@ function show(flow: OpenFlow) {
   set((s) => {
     const { [flow.id]: _, ...parked } = s.parked
     if (s.id && s.id !== flow.id && (s.tabs.includes(s.id) || s.running)) {
-      const { ready, flows, collections, tabs, parked: __, ...current } = s
+      const { ready, flows, collections, globals, tabs, parked: __, ...current } = s
       parked[s.id] = current
     }
     return { ...flow, parked, tabs: !flow.id || s.tabs.includes(flow.id) ? s.tabs : [...s.tabs, flow.id] }
   })
   if (before) void attempt(() => flush(before))
   if (flow.id) void attempt(() => refreshRuns(flow.id))
+  // A flow that was parked still has them, without masked secrets.
+  if (flow.id && !Object.keys(flow.lastSent).length) void attempt(async () => {
+    const saved = await api.responses(flow.id)
+    update(flow.id, (s) => ({ lastSent: { ...saved, ...s.lastSent } }))
+  })
 }
 /** Forgets a closed flow, unless it is still running. */
 const forget = (id: string) => set((s) => {
@@ -150,7 +189,16 @@ export const refreshRuns = async (id = get().id) => {
   update(id, () => ({ runs }))
   set((s) => ({ flows: s.flows.map((f) => (f.id === id ? { ...f, lastRun: runs[0]?.status ?? null } : f)) }))
 }
-export async function refresh() { set(await api.state()) }
+export async function refresh() {
+  const before = get().globals
+  const unsaved = globalsChanged()
+  const { globals, ...rest } = await api.state()
+  set(rest)
+  // What is being typed is newer than the answer.
+  if (unsaved || get().globals !== before) return
+  savedGlobals = JSON.stringify(globals)
+  set({ globals })
+}
 export async function editCollection(id: string, edit: LibraryEdit) {
   await api.editCollection(id, edit)
   await refresh()
@@ -178,6 +226,17 @@ export async function addFlow(make: () => Promise<Flow>) {
   const flow = await make()
   await refresh()
   show(fresh(flow))
+}
+/** Replaces the blocks of a collection with those of a flow file. One undo step brings the old blocks back. */
+export async function replaceBlocks(id: string, collectionId: string, text: string) {
+  await openFlow(id)
+  await flush(id)
+  const flow = await api.importFlow(text, collectionId)
+  await refresh()
+  // A server from before this feature adds a copy instead. Its blocks and blank secrets must not replace the ones here.
+  if (flow.id !== id) throw new Error(t('The server is older than this page, so it added a copy and changed nothing else. Restart Flowprobe and reload the page.'))
+  const { nodes, edges, variables, parallel } = fresh(flow)
+  update(id, (s) => ({ nodes, edges, variables, parallel, selected: null, undo: [...s.undo.slice(-49), { nodes: s.nodes, edges: s.edges }] }))
 }
 export const duplicateFlow = async (id: string) => {
   await flush(id)
@@ -245,6 +304,16 @@ export function undo() {
   if (last) set((s) => ({ ...last, undo: s.undo.slice(0, -1), selected: last.nodes.some((n) => n.id === s.selected) ? s.selected : null }))
 }
 
+/** Lines up every block. One undo step brings the old places back. */
+export function tidy(heightOf: (id: string) => number) {
+  const { nodes, edges } = get()
+  const places = arrange({ nodes, edges }, (n) => heightOf(n.id))
+  const moved = nodes.some((n) => n.position.x !== places.get(n.id)!.x || n.position.y !== places.get(n.id)!.y)
+  if (!moved) return
+  snapshot()
+  set({ nodes: nodes.map((n) => ({ ...n, position: places.get(n.id)! })) })
+}
+
 export const onNodesChange = (changes: NodeChangeset<FlowNode>) => set((s) => ({ nodes: changes.applyTo(s.nodes) }))
 export const onEdgesChange = (changes: EdgeChangeset<FlowEdge>) => set((s) => ({ edges: changes.applyTo(s.edges) }))
 export const beforeChange = snapshot
@@ -266,6 +335,12 @@ export function addOp(c: Collection, op: ImportedOp, position: { x: number; y: n
   addNode(requestNode(op.name, request, link), position)
   if (variables.length) set((s) => ({ variables: [...s.variables, ...variables.map((v) => ({ id: uid(), ...v, secret: false }))] }))
 }
+/** The blocks of the open flow that already send this request. */
+export function blocksFor(c: Collection, op: ImportedOp) {
+  const { id, flows, nodes } = get()
+  return blocksOf(c, op, flows.find((f) => f.id === id)?.collectionId, nodes)
+}
+export const selectBlock = (id: string) => set((s) => ({ nodes: s.nodes.map((n) => ({ ...n, selected: n.id === id }) as FlowNode), selected: id }))
 export function duplicate(id: string) {
   const n = get().nodes.find((x) => x.id === id)
   if (n && n.data.kind !== 'start') addNode({ ...structuredClone(n.data), name: `${n.data.name} copy` }, { x: n.position.x + 40, y: n.position.y + 40 })
@@ -287,18 +362,22 @@ export async function run(only?: string) {
   if (!id || before.running) return
   if (Object.values(before.parked).filter((f) => f.running).length >= MAX_RUNNING) return notify(t('Up to %n flows can run at the same time.', { n: MAX_RUNNING }), true)
   const controller = new AbortController()
+  const at = new Date().toISOString()
   update(id, (s) => ({ running: controller, viewing: null, runId: only ? s.runId : null, steps: only ? s.steps.filter((x) => x.nodeId !== only) : [], summary: only ? s.summary : null }))
   try {
-    await flush(id)
+    await Promise.all([flush(id), flushGlobals()])
     // A single block can reuse values saved by the last live run, such as an access token.
     const vars = only && !before.viewing ? before.summary?.variables : undefined
-    const start = new Set(before.variables.map((v) => v.key))
+    const start = new Set(withGlobals(before.variables, before.globals).map((v) => v.key))
     const carried = vars && Object.fromEntries(Object.entries(vars).filter(([k]) => !start.has(k)))
     await api.execute(id, { only, vars: carried }, controller.signal, (e) => {
       if (e.type === 'step') {
         update(id, (s) => {
           const i = s.steps.findIndex((x) => x.id === e.step.id)
-          return { steps: i < 0 ? [...s.steps, e.step] : s.steps.with(i, e.step) }
+          const steps = i < 0 ? [...s.steps, e.step] : s.steps.with(i, e.step)
+          if (!wasSent(e.step)) return { steps }
+          const last = s.lastSent[e.step.nodeId]
+          return { steps, lastSent: { ...s.lastSent, [e.step.nodeId]: { at, steps: [...(last?.at === at ? last.steps : []), e.step] } } }
         })
       } else {
         const { steps: _, ...summary } = e.result

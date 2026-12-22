@@ -7,7 +7,7 @@ import type { NodeData, Step } from '../shared/types.ts'
 import { Method, ms } from './controls.tsx'
 import { Highlight } from './highlight.tsx'
 import { t, useLang, type Key } from './i18n.ts'
-import { useStore } from './store.ts'
+import { useAllVariables, useStore } from './store.ts'
 
 type BlockData = Exclude<NodeData, { kind: 'start' }>
 export const BLOCK_ICONS: Record<BlockData['kind'], LucideIcon> = { request: ArrowRightLeftIcon, condition: SplitIcon, loop: RepeatIcon, delay: ClockIcon }
@@ -34,7 +34,7 @@ const Block = memo(function Block({ id, data, selected }: NodeProps & { data: Bl
   useLang()
   const step = useStore((s) => s.steps.findLast((x) => x.nodeId === id)) as Step | undefined
   const nodes = useStore((s) => s.nodes)
-  const variables = useStore((s) => s.variables)
+  const variables = useAllVariables()
   const used = useMemo(() => usedVariables(data), [data])
   const unset = useMemo(() => {
     const provided = providedVariables({ nodes, variables })

@@ -17,6 +17,8 @@ export type RequestData = {
   checks: Check[]
   saves: Save[]
   timeoutMs: number
+  /** Only in flow files: the sidebar folder, such as "Orders / Admin". */
+  folder?: string
   /** Link to the imported endpoint, used when its collection is synced. */
   ref?: { collectionId: string; opKey: string; address?: string }
   /** The imported version this block was last merged with. */
@@ -65,6 +67,8 @@ export type Step = {
   detail?: string
   error?: string
 }
+/** The last time a request block was sent. A block in a loop has a step for each iteration. */
+export type LastSent = { at: string; steps: Step[] }
 export type RunStatus = 'passed' | 'failed' | 'stopped'
 export type RunResult = {
   status: RunStatus

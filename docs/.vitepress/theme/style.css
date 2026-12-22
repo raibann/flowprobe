@@ -1,0 +1,23 @@
+/* The colors and fonts of the app, from src/index.css. */
+:root {
+  --vp-font-family-base: 'IBM Plex Sans', sans-serif;
+  --vp-font-family-mono: 'IBM Plex Mono', monospace;
+  --vp-c-brand-1: #1d5fd6;
+  --vp-c-brand-2: #3573de;
+  --vp-c-brand-3: #1d5fd6;
+  --vp-c-brand-soft: rgb(29 95 214 / 14%);
+}
+.dark {
+  --vp-c-bg: #1a1b1b;
+  --vp-c-bg-alt: #121313;
+  --vp-c-bg-elv: #212222;
+  --vp-c-bg-soft: #212222;
+  --vp-c-brand-1: #5b9dff;
+  --vp-c-brand-2: #7fb2ff;
+  --vp-c-brand-3: #5b9dff;
+  --vp-c-brand-soft: rgb(91 157 255 / 16%);
+  --vp-button-brand-text: #04142b;
+  --vp-button-brand-hover-text: #04142b;
+  --vp-button-brand-active-text: #04142b;
+}
+.vp-doc img { border: 1px solid var(--vp-c-divider); border-radius: 8px; }

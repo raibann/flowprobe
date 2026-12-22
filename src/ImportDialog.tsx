@@ -5,22 +5,27 @@ import { Input } from '@/components/ui/input'
 import { Tabs, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Textarea } from '@/components/ui/textarea'
 import type { Collection, OpChange, SyncPreview } from '../shared/types.ts'
+import { hasSource } from '../shared/library.ts'
 import { errorMessage } from '../shared/util.ts'
 import { api, type ImportInput } from './api.ts'
-import { Heading, Labeled, Method, Note, Problem, mono } from './controls.tsx'
+import { Heading, IntoChoice, Labeled, Method, Note, Problem, mono } from './controls.tsx'
+import { FlowFileImport } from './FlowFileImport.tsx'
 import { t } from './i18n.ts'
 import { afterImport, flush, notify, openFlow, useStore } from './store.ts'
 
 /** Imports a new collection, fills an empty one, or previews and merges a new version of one. */
 export function ImportDialog({ into, onClose }: { into?: Collection; onClose: () => void }) {
-  const target = into?.ops.length || into?.deleted?.length ? into : undefined
-  const name = useStore((s) => s.flows.find((f) => f.collectionId === into?.id)?.name ?? '')
+  const target = into && hasSource(into) ? into : undefined
   const [kind, setKind] = useState<'openapi' | 'postman'>(target?.kind ?? 'openapi')
+  const [flowFile, setFlowFile] = useState(false)
   const [url, setUrl] = useState(target?.sourceUrl ?? '')
   const [text, setText] = useState('')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
-  const [ready, setReady] = useState<{ preview: SyncPreview; input: ImportInput } | null>(null)
+  const [ready, setReady] = useState<{ preview: SyncPreview; input: ImportInput; twin?: string } | null>(null)
+  const name = useStore((s) => s.flows.find((f) => f.collectionId === (into?.id ?? ready?.twin))?.name ?? '')
+  /** Whether an existing collection is updated, either the one it was opened for or one that was found. */
+  const updates = Boolean(target || (ready?.twin && ready.input.collectionId))
 
   const work = async (fn: () => Promise<void>) => {
     setBusy(true)
@@ -33,28 +38,40 @@ export function ImportDialog({ into, onClose }: { into?: Collection; onClose: ()
     // Saving first makes sure the preview counts blocks that were just added.
     await flush()
     const res = await api.previewImport(input)
-    setReady({ preview: res.preview, input: { ...input, text: res.text } })
+    const found = { ...input, text: res.text }
+    if (res.twin) await choose(found, res.twin, true)
+    else setReady({ preview: res.preview, input: found })
   })
+  const choose = async (from: ImportInput, twin: string, update: boolean) => {
+    const input = { ...from, collectionId: update ? twin : undefined }
+    setReady({ preview: (await api.previewImport(input)).preview, input, twin })
+  }
   const apply = () => work(async () => {
     await flush()
     const { flowId, updatedFlows } = await api.applyImport(ready!.input)
     await afterImport(updatedFlows)
     if (flowId) await openFlow(flowId)
-    notify(target ? t(updatedFlows.length === 1 ? 'Synced %name. %n flow updated.' : 'Synced %name. %n flows updated.', { name, n: updatedFlows.length }) : t('Imported %n requests.', { n: ready!.preview.added.length }))
+    else if (ready!.twin) await openFlow(useStore.getState().flows.find((f) => f.collectionId === ready!.twin)!.id)
+    notify(updates ? t(updatedFlows.length === 1 ? 'Synced %name. %n flow updated.' : 'Synced %name. %n flows updated.', { name, n: updatedFlows.length }) : t('Imported %n requests.', { n: ready!.preview.added.length }))
     onClose()
   })
   const p = ready?.preview
-  const nothing = target && p && !p.added.length && !p.changed.length && !p.removed.length
-  const intro = !p ? (target ? t('Preview what changed before anything is updated.') : t('Preview the requests before adding them to your library.'))
+  const nothing = updates && p && !p.added.length && !p.changed.length && !p.removed.length
+  const intro = flowFile ? t('Adds the flow, with its requests in folders.')
+    : !p ? (target ? t('Preview what changed before anything is updated.') : t('Preview the requests before adding them to your library.'))
     : nothing ? t('Everything is already up to date.')
-    : target ? t('Your saved variables, checks, edited values and connections are kept.') : t('%name has %n requests.', { name: p.name, n: p.added.length })
+    : updates ? t('Your saved variables, checks, edited values and connections are kept.') : t('%name has %n requests.', { name: p.name, n: p.added.length })
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent className="sm:max-w-xl">
-        <DialogHeader><DialogTitle>{target ? t('Sync %name', { name }) : t('Import requests')}</DialogTitle><DialogDescription>{intro}</DialogDescription></DialogHeader>
-        {!p ? (
+        <DialogHeader><DialogTitle>{target ? t('Sync %name', { name }) : flowFile ? t('Import a flow file') : t('Import requests')}</DialogTitle><DialogDescription>{intro}</DialogDescription></DialogHeader>
+        {!target && !p && (
+          <Tabs value={flowFile ? 'flow' : kind} onValueChange={(k) => { setFlowFile(k === 'flow'); if (k !== 'flow') setKind(k as typeof kind); setText(''); setError('') }}>
+            <TabsList><TabsTrigger value="openapi">OpenAPI / Swagger</TabsTrigger><TabsTrigger value="postman">{t('Postman collection')}</TabsTrigger><TabsTrigger value="flow">{t('Flow file')}</TabsTrigger></TabsList>
+          </Tabs>
+        )}
+        {flowFile ? <FlowFileImport into={into} onClose={onClose} /> : !p ? (
           <form className="flex min-w-0 flex-col gap-4" onSubmit={(e) => { e.preventDefault(); void check() }}>
-            {!target && <Tabs value={kind} onValueChange={(k) => { setKind(k as typeof kind); setText('') }}><TabsList><TabsTrigger value="openapi">OpenAPI / Swagger</TabsTrigger><TabsTrigger value="postman">{t('Postman collection')}</TabsTrigger></TabsList></Tabs>}
             {kind === 'openapi' && <Labeled label={t('Spec URL')} hint={t('Localhost addresses work.')}>{(f) => <Input id={f} value={url} placeholder="http://localhost:3000/openapi.json" onChange={(e) => setUrl(e.target.value)} />}</Labeled>}
             <Labeled label={kind === 'openapi' ? t('Or choose a JSON or YAML file') : t('Collection file (v2.1 JSON)')}>{(f) => <Input id={f} type="file" accept=".json,.yaml,.yml" onChange={async (e) => setText((await e.target.files?.[0]?.text()) ?? '')} />}</Labeled>
             <Labeled label={t('Or paste it here')}>{(f) => <Textarea id={f} className={`${mono} max-h-48`} value={text} spellCheck={false} onChange={(e) => setText(e.target.value)} />}</Labeled>
@@ -64,16 +81,17 @@ export function ImportDialog({ into, onClose }: { into?: Collection; onClose: ()
         ) : (
           <div className="flex min-w-0 flex-col gap-4">
             <div className="flex max-h-[50vh] flex-col gap-4 overflow-y-auto">
+              {ready.twin && <IntoChoice name={name} update={updates} disabled={busy} onChange={(update) => void work(() => choose(ready.input, ready.twin!, update))} note={t('Adds new requests and updates changed ones. Your blocks stay.')} />}
               <Changes title={t('Changed')} list={p.changed} />
               <Changes title={t('Removed')} list={p.removed} note={t('Blocks that use these stay in your flows, marked as removed.')} />
-              <Changes title={target ? t('Added') : t('Requests')} list={p.added} />
+              <Changes title={updates ? t('Added') : t('Requests')} list={p.added} />
               {p.unchanged > 0 && <Note>{t('%n unchanged', { n: p.unchanged })}</Note>}
               {p.warnings.length > 0 && <section><Heading>{t('Check these yourself')}</Heading><ul className="mt-1 list-disc pl-4 text-sm">{p.warnings.map((w) => <li key={w}>{w}</li>)}</ul></section>}
             </div>
             {error && <Problem>{error}</Problem>}
             <DialogFooter>
               <Button type="button" variant="outline" onClick={() => setReady(null)}>{t('Back')}</Button>
-              {nothing ? <Button type="button" onClick={onClose}>{t('Close')}</Button> : <Button type="button" disabled={busy} onClick={() => void apply()}>{target ? t('Apply changes') : t('Import')}</Button>}
+              {nothing ? <Button type="button" onClick={onClose}>{t('Close')}</Button> : <Button type="button" disabled={busy} onClick={() => void apply()}>{updates ? t('Apply changes') : t('Import')}</Button>}
             </DialogFooter>
           </div>
         )}

@@ -1,7 +1,7 @@
 import { useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react'
 import { createPortal } from 'react-dom'
 import { cn } from '@/lib/utils'
-import { openVariable, suggestVariables, type OpenVariable, type Suggestion } from '../shared/template.ts'
+import { openVariable, suggestVariables, withGlobals, type OpenVariable, type Suggestion } from '../shared/template.ts'
 import { t } from './i18n.ts'
 import { useStore } from './store.ts'
 
@@ -18,7 +18,8 @@ export function useSuggestions<T extends Field>(fieldRef: RefObject<T | null>, j
     const at = el && el.selectionStart === el.selectionEnd ? openVariable(el.value, el.selectionStart ?? 0) : null
     if (!el || !at) return setOpen(null)
     const editing = at.end > (el.selectionStart ?? 0) ? el.value.slice(at.start, at.end).replace(/[{}\s]/g, '') : undefined
-    const items = suggestVariables(useStore.getState(), at.query, editing)
+    const { nodes, variables, globals } = useStore.getState()
+    const items = suggestVariables({ nodes, variables: withGlobals(variables, globals) }, at.query, editing)
     // In JSON a single "{" usually starts an object, so Enter has to stay a new line there.
     setOpen(items.length ? { ...at, items, active: json && at.single && !at.query ? -1 : 0 } : null)
   }
