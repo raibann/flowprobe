@@ -1,5 +1,5 @@
 import { BracesIcon, CircleAlertIcon, FolderTreeIcon, HistoryIcon, LockIcon, LockOpenIcon, PanelLeftCloseIcon, PanelLeftOpenIcon, PlusIcon, Trash2Icon, type LucideIcon } from 'lucide-react'
-import { useRef, useState, type CSSProperties } from 'react'
+import { useLayoutEffect, useRef, useState, type CSSProperties } from 'react'
 import { flushSync } from 'react-dom'
 import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
@@ -10,7 +10,7 @@ import { providedVariables, usedVariables } from '../shared/template.ts'
 import type { Variable } from '../shared/types.ts'
 import { uid } from '../shared/util.ts'
 import { api } from './api.ts'
-import { IconButton, Note, STATUS, confirmAction, mono, ms } from './controls.tsx'
+import { IconButton, Note, ResizeHandle, STATUS, confirmAction, mono, ms } from './controls.tsx'
 import { CollectionList, type ListProps } from './Collections.tsx'
 import { dateTime, t, type Key } from './i18n.ts'
 import { attempt, openRun, refreshRuns, useStore } from './store.ts'
@@ -32,8 +32,7 @@ export function Sidebar(props: ListProps) {
   const [open, setOpen] = useState(() => localStorage.getItem(COLLAPSED) !== 'true')
   const [width, setWidth] = useState(() => Number(localStorage.getItem(WIDTH)) || NORMAL)
   const [dragging, setDragging] = useState(false)
-  const resize = (next: number) => {
-    const x = Math.round(Math.min(widest(), Math.max(NARROWEST, next)))
+  const resize = (x: number) => {
     setWidth(x)
     localStorage.setItem(WIDTH, String(x))
   }
@@ -41,6 +40,8 @@ export function Sidebar(props: ListProps) {
     setOpen(next)
     localStorage.setItem(COLLAPSED, String(!next))
   }
+  // The settings panel uses this to leave room for the canvas.
+  useLayoutEffect(() => document.documentElement.style.setProperty('--library', open ? `min(${width}px, 50vw)` : '3rem'), [open, width])
   return <>
     <aside aria-label={t('Library')} style={{ '--width': `min(${width}px, 50vw)` } as CSSProperties} className={cn('row-start-2 flex min-h-0 flex-col overflow-hidden border-b bg-background transition-[width,height]', motion, dragging && 'transition-none', 'min-[761px]:col-start-1 min-[761px]:row-[2/5] min-[761px]:h-auto min-[761px]:border-r min-[761px]:border-b-0', open ? 'h-[32vh] min-[761px]:w-(--width)' : 'h-[43px] min-[761px]:w-12')}>
       <Tabs value={tab} onValueChange={(x) => { setTab(x); localStorage.setItem(TAB, x) }} className="min-h-0 flex-1 gap-0">
@@ -68,16 +69,8 @@ export function Sidebar(props: ListProps) {
       </Tabs>
     </aside>
     {/* Sits across the edge, so it does not cover the scrollbar. */}
-    {open && <div role="separator" tabIndex={0} aria-orientation="vertical" aria-label={t('Resize sidebar')} aria-valuemin={NARROWEST} aria-valuemax={widest()} aria-valuenow={Math.min(width, widest())} title={t('Drag to resize. Double-click to reset.')}
-      className={cn('z-20 col-start-1 row-[2/5] hidden w-2 translate-x-full cursor-col-resize touch-none justify-self-end outline-none before:block before:h-full before:w-0.5 before:transition-colors hover:before:bg-primary focus-visible:before:bg-primary min-[761px]:block', dragging && 'before:bg-primary')}
-      onPointerDown={(e) => { if (e.button === 0) { e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId); setDragging(true) } }}
-      onPointerMove={(e) => { if (dragging) resize(e.clientX) }}
-      onLostPointerCapture={() => setDragging(false)}
-      onDoubleClick={() => resize(NORMAL)}
-      onKeyDown={(e) => {
-        const step = { ArrowLeft: -16, ArrowRight: 16 }[e.key]
-        if (step) { e.preventDefault(); resize(Math.min(width, widest()) + step) }
-      }} />}
+    {open && <ResizeHandle label={t('Resize sidebar')} width={width} normal={NORMAL} min={NARROWEST} max={widest} onResize={resize} onDragging={setDragging} toWidth={(x) => x}
+      className="col-start-1 row-[2/5] translate-x-full justify-self-end" />}
   </>
 }
 
@@ -118,7 +111,7 @@ function Variables() {
         return (
           <li key={v.id} className="p-1">
             <div className="flex items-center">
-              <Input className={cn(bare, 'w-0 flex-1 font-semibold')} data-name={v.key} value={v.key} readOnly={isAbsent} aria-label={t('Variable name')} placeholder={t('name')} spellCheck={false} onChange={(e) => edit(v, { key: e.target.value.trim() })} />
+              <Input className={cn(bare, 'w-0 flex-1 font-semibold', needed(v.key) ? 'text-destructive' : 'text-variable')} data-name={v.key} value={v.key} readOnly={isAbsent} aria-label={t('Variable name')} placeholder={t('name')} spellCheck={false} onChange={(e) => edit(v, { key: e.target.value.trim() })} />
               <IconButton icon={v.secret ? LockIcon : LockOpenIcon} label={v.secret ? t('Secret: hidden here, in history, reports and exports. Click to stop hiding it') : t('Hide the value as a secret')} className={v.secret ? 'text-primary' : 'text-muted-foreground'} disabled={isAbsent} onClick={() => edit(v, { secret: !v.secret })} />
               <IconButton icon={Trash2Icon} label={t('Remove %name', { name })} className="text-muted-foreground" disabled={isAbsent} onClick={() => useStore.setState({ variables: variables.filter((x) => x.id !== v.id) })} />
             </div>

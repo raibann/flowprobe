@@ -48,13 +48,18 @@ Folders and requests have a **⋯** menu too: add to flow, rename, duplicate, mo
 
 A run continues when you switch to another tab, or close the tab. Up to five flows can run at once.
 
+## The canvas
+
+The buttons at the bottom left choose what dragging the empty canvas does. **Hand** (`H`) moves it. **Select** (`V`) draws a box around blocks, which you can then move together or delete with the button at the top or the `Delete` key. Ctrl+click (Cmd on a Mac) adds one block at a time, and the space bar moves the canvas in either mode. Ctrl+Z brings deleted blocks back.
+
 ## How flows run
 
 - Branches run from top to bottom: one finishes before the next starts, so later branches can use values saved by earlier ones. To start them all at once, choose **Parallel** with the branches button at the top right. The button appears once a port connects to two or more blocks.
 - A request follows **Success** when every check passes, otherwise **Fail**. Without a status check, any status of 400 or above fails.
+- JSON bodies and responses are shown in color. **Format JSON** indents a body and keeps variables and long numbers exactly as written. A mistake is shown with its line number.
 - Any failed block marks the run as failed, even if its Fail port is connected. To test for an expected error, add a status check such as "equals 401".
 - If two branches lead to the same block, it runs once, when the first branch reaches it.
-- Use variables as `{{name}}`. Set them under the `{ }` icon in the sidebar: ones that still need a value are red, and the lock marks a value as secret. Built in: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`.
+- Use variables as `{{name}}`. Set them under the `{ }` icon in the sidebar: ones that still need a value are red, and the lock marks a value as secret. In every field they are pink, or red when nothing sets them. Built in: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`.
 
 ## Importing and syncing
 
