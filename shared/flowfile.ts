@@ -1,6 +1,7 @@
+import { joinSchemas, usedSchemas } from './contract.ts'
 import { mapKeys } from './environments.ts'
 import { usedVariables, withGlobals } from './template.ts'
-import type { Collection, Environment, Flow, FlowDoc, ImportedCollection, ImportedOp, RequestSpec, Variable } from './types.ts'
+import type { Collection, Environment, Flow, FlowDoc, ImportedCollection, ImportedOp, RequestSpec, Schemas, Variable } from './types.ts'
 import { folderPath, uid } from './util.ts'
 
 /** The variables of a flow, with the global ones it uses, so the file also works on another computer. */
@@ -43,7 +44,18 @@ const pathOf = (url: string) => url.trim().replace(/^(https?:\/\/[^/?#]*|\{\{[^{
 /** Method and path. Two requests with the same one call the same endpoint, whatever their parameters are called. */
 export const endpoint = (r: RequestSpec) => `${r.method} ${pathOf(r.url).replace(/\{\{[^{}]+\}\}/g, '{}').replace(/\/$/, '')}`
 
-/** "{{baseUrl}}/api/v1/order-items/{{id}}" belongs in "Order items". */
+/** Whether an edited request still calls the endpoint. Its parameters may have been filled in, and its address may have been written out. */
+export function callsEndpoint(r: RequestSpec, original: RequestSpec): boolean {
+  if (r.method !== original.method) return false
+  const parts = (url: string) => pathOf(url).split('/').filter(Boolean)
+  const [mine, theirs] = [parts(r.url), parts(original.url)]
+  // A written out address can include a path that used to be part of the variable.
+  const extra = mine.length - theirs.length
+  if (extra < 0 || (extra > 0 && !(/^\s*https?:/i.test(r.url) && original.url.trim().startsWith('{{')))) return false
+  return theirs.every((x, i) => x.includes('{{') || x === mine[i + extra])
+}
+
+/** \"{{baseUrl}}/api/v1/order-items/{{id}}" belongs in "Order items". */
 export function folderFromUrl(url: string): string {
   const first = pathOf(url).split('/').find((x) => x && !x.includes('{{') && !/^(api|rest|open-?api|v\d+(\.\d+)*)$/i.test(x)) ?? ''
   const words = first.replace(/[-_]+/g, ' ').trim()
@@ -61,32 +73,36 @@ export function unpackFlow(flow: Flow, collectionId: string, known: ImportedOp[]
   const nodes = flow.doc.nodes.map((n) => {
     if (n.data.kind !== 'request') return n
     // The links in the file belong to the computer it came from.
-    const { folder, ref: _, base: __, missing: ___, ...data } = n.data
+    const { folder, responses, ref: _, base: __, missing: ___, ...data } = n.data
     const key = endpoint(data.request)
     let op = existing.get(key) ?? ops.get(key)
     if (!op) {
       // Uploaded files stay in the block only, because they can be large.
       const request: RequestSpec = structuredClone({ ...data.request, body: { ...data.request.body, fields: data.request.body.fields.map(({ file: _file, ...f }) => f) } })
-      op = { opKey: `own-${uid()}`, name: data.name, folder: folder === undefined ? folderFromUrl(data.request.url) : folderPath(folder), request, own: true }
+      op = { opKey: `own-${uid()}`, name: data.name, folder: folder === undefined ? folderFromUrl(data.request.url) : folderPath(folder), request, own: true, ...(responses && { responses }) }
       ops.set(key, op)
     }
     return { ...n, data: { ...data, ref: { collectionId, opKey: op.opKey }, base: op.request } }
   })
   const variables = flow.doc.variables.map((v) => ({ key: v.key, value: v.secret ? '' : v.value }))
-  return { flow: { ...flow, doc: { ...flow.doc, nodes } }, content: { name: flow.name, kind: 'openapi', variables, ops: [...ops.values()], warnings: [] } }
+  const { schemas: given, ...doc } = flow.doc
+  const schemas = usedSchemas([...ops.values()].map((o) => o.responses), given)
+  return { flow: { ...flow, doc: { ...doc, nodes } }, content: { name: flow.name, kind: 'openapi', variables, ops: [...ops.values()], ...(Object.keys(schemas).length && { schemas }), warnings: [] } }
 }
 
 /**
  * Puts an imported flow in the place of the one a collection has. Its requests stay, and only missing ones are added.
  * Values of variables that are already set stay as well.
  */
-export function replaceFlow(old: Flow, c: Collection, next: Flow): { flow: Flow; ops: ImportedOp[] } {
+export function replaceFlow(old: Flow, c: Collection, next: Flow): { flow: Flow; ops: ImportedOp[]; schemas: Schemas } {
   const { flow, content } = unpackFlow(next, c.id, [...c.ops, ...(c.deleted ?? [])])
+  const { schemas, move } = joinSchemas(c.schemas ?? {}, content.schemas ?? {})
+  const added = content.ops.map((o) => (o.responses ? { ...o, responses: move(o.responses) } : o))
   const given = new Map(next.doc.variables.map((v) => [v.key, v]))
   const mine = old.doc.variables.map((v) => {
     const from = given.get(v.key)
     return from ? { ...v, value: v.value || from.value, ...(from.values && { values: { ...from.values, ...v.values } }) } : v
   })
   const names = new Set(mine.map((v) => v.key))
-  return { flow: { ...old, doc: { ...flow.doc, variables: [...mine, ...next.doc.variables.filter((v) => !names.has(v.key))] } }, ops: [...c.ops, ...content.ops] }
+  return { flow: { ...old, doc: { ...flow.doc, variables: [...mine, ...next.doc.variables.filter((v) => !names.has(v.key))] } }, ops: [...c.ops, ...added], schemas }
 }

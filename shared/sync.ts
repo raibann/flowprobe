@@ -1,5 +1,6 @@
-import { endpoint } from './flowfile.ts'
-import type { Collection, Flow, FlowDoc, FlowNode, ImportedCollection, ImportedOp, KV, OpChange, RequestData, RequestSpec, SyncPreview } from './types.ts'
+import { joinSchemas, responseChanges, usedSchemas } from './contract.ts'
+import { callsEndpoint, endpoint } from './flowfile.ts'
+import type { Collection, Flow, FlowDoc, FlowNode, ImportedCollection, ImportedOp, KV, OpChange, RequestData, RequestSpec, Responses, Schemas, SyncPreview } from './types.ts'
 
 const parseObject = (text: string): Record<string, unknown> | undefined => {
   try {
@@ -80,6 +81,7 @@ export function previewSync(old: Collection | undefined, next: ImportedCollectio
     const prev = before.get(op.opKey)
     if (!prev) { preview.added.push(row(op)); continue }
     const changes = describe(prev.request, op.request)
+    changes.push(...responseChanges(prev.responses, old?.schemas, op.responses, next.schemas))
     if (prev.name !== op.name) changes.push(`Renamed from "${prev.name}"`)
     if (changes.length) preview.changed.push(row(op, changes))
     else preview.unchanged++
@@ -121,6 +123,32 @@ export function blocksOf(c: Collection, op: ImportedOp, homeId: string | undefin
   return nodes.filter(({ data }) => data.kind === 'request' && (data.ref
     ? data.ref.collectionId === c.id && data.ref.opKey === op.opKey
     : c.id === homeId && endpoint(data.request) === endpoint(op.request)))
+}
+
+/** The imported request behind a block, unless the block was edited to call something else. */
+export function linkedOp(data: RequestData, collections: Collection[]): ImportedOp | undefined {
+  const c = data.ref && collections.find((x) => x.id === data.ref!.collectionId)
+  const op = c && [...c.ops, ...(c.deleted ?? [])].find((o) => o.opKey === data.ref!.opKey)
+  return op && callsEndpoint(data.request, op.request) ? op : undefined
+}
+
+/** Adds what the specs say about the responses, so a run can check them and a flow file works on its own. */
+export function withContracts(doc: FlowDoc, collections: Collection[]): FlowDoc {
+  const found = new Map<string, Responses>()
+  let schemas: Schemas = {}
+  for (const c of collections) {
+    const mine = doc.nodes.flatMap(({ id, data }) => {
+      const responses = data.kind === 'request' && data.ref?.collectionId === c.id ? linkedOp(data, [c])?.responses : undefined
+      return responses ? [{ id, responses }] : []
+    })
+    if (!mine.length) continue
+    const joined = joinSchemas(schemas, usedSchemas(mine.map((x) => x.responses), c.schemas))
+    schemas = joined.schemas
+    for (const x of mine) found.set(x.id, joined.move(x.responses))
+  }
+  if (!found.size) return doc
+  const nodes = doc.nodes.map((n) => (n.data.kind === 'request' && found.has(n.id) ? { ...n, data: { ...n.data, responses: found.get(n.id) } } : n))
+  return { ...doc, nodes, schemas }
 }
 
 /** Updates every block linked to the collection. Returns undefined when the flow is unaffected. */

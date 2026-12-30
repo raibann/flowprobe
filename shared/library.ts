@@ -1,3 +1,4 @@
+import { usedSchemas } from './contract.ts'
 import { endpoint } from './flowfile.ts'
 import type { Collection, Flow, FlowInfo, ImportedCollection, ImportedOp, RequestSpec } from './types.ts'
 import { folderPath, uid } from './util.ts'
@@ -91,5 +92,7 @@ export function keepEdits(old: ImportedCollection | undefined, next: ImportedCol
     }),
     ...[...before.values()].filter((o) => o.own && !replaced.has(o.opKey)),
   ]
-  return { ...next, ops: all.filter((o) => !deleted.has(o.opKey)), deleted: all.filter((o) => deleted.has(o.opKey)) }
+  // A copy keeps working when the spec no longer has the schemas it was made with.
+  const schemas = usedSchemas(all.map((o) => o.responses), { ...old.schemas, ...next.schemas })
+  return { ...next, schemas, ops: all.filter((o) => !deleted.has(o.opKey)), deleted: all.filter((o) => deleted.has(o.opKey)) }
 }

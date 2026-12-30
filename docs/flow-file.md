@@ -86,7 +86,7 @@ Log in, save the token, then use it to create an order.
 - Place blocks about 290 apart from left to right, and rows about 320 apart. Position matters: when a port leads to several blocks, the top one runs first, with everything after it.
 - Leave `parallel` as `false`, unless the branches do not need each other's values.
 - Give every request a `folder`, which groups it in the sidebar. Use the tags of the spec or the modules of the code. `"Orders / Admin"` is a folder inside another. Without it, the folder comes from the URL.
-- Leave out `ref`, `base` and `missing`. The app uses them to sync with an imported spec.
+- Leave out `ref`, `base` and `missing`, which the app uses to sync with an imported spec. Also leave out `responses` of a block and `schemas` of `doc`. An exported file has them, so responses can be checked against the spec without the app.
 
 ## Blocks
 
@@ -118,6 +118,7 @@ A failed request marks the whole run as failed, even when its `fail` port is con
 - A save has a `variable`, a `source` (`body`, `header` or `status`) and a `path`. If the response has no such field, the request fails.
 - In `body`, a path looks like `data.items[0].id`, and an empty path is the whole body. In `header`, it is the header name. Otherwise leave it empty.
 - Add a status check to every request. Without one, any status below 400 passes.
+- Once a request is linked to an imported spec, its responses are also checked against the spec. To turn that off for one that breaks the spec on purpose, add `"skipSpec": true` to its `data`.
 - Take paths from the response schema in the spec. Do not guess.
 
 ## Variables

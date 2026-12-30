@@ -9,7 +9,7 @@ import { parseOpenApi } from '../shared/openapi.ts'
 import { parsePostman } from '../shared/postman.ts'
 import { redact } from '../shared/redact.ts'
 import { report, type ReportFormat } from '../shared/report.ts'
-import { previewSync, syncFlow } from '../shared/sync.ts'
+import { previewSync, syncFlow, withContracts } from '../shared/sync.ts'
 import type { Environment, Flow, RunEvent, Variable } from '../shared/types.ts'
 import { errorMessage, folderPath, startDoc, uid } from '../shared/util.ts'
 import { validateFlow } from '../shared/validate.ts'
@@ -115,7 +115,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
 
   switch (route) {
     case 'GET state':
-      return reply({ flows: store.flowList(), collections: store.collections(), globals: store.globals(), environments: store.environments() })
+      return reply({ flows: store.flowList(), collections: store.collections().map(({ schemas: _, ...c }) => c), globals: store.globals(), environments: store.environments() })
     case 'PUT globals': return store.saveGlobals(checkVariables((await body()).variables)), reply({ ok: true })
     case 'PUT environments': {
       const list = checkEnvironments((await body()).environments)
@@ -138,7 +138,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     case 'DELETE flows/:id': return store.remove(id), reply({ ok: true })
     case 'GET flows/:id/export': {
       const f = need(store.flow(id))
-      return download(`${f.name.replace(/[\\/:*?"<>|]/g, '-')}.json`, 'application/json', exportFlow(f, store.collections(), store.globals(), store.environments()))
+      return download(`${f.name.replace(/[\\/:*?"<>|]/g, '-')}.json`, 'application/json', exportFlow({ ...f, doc: withContracts(f.doc, store.collections()) }, store.collections(), store.globals(), store.environments()))
     }
     case 'GET flows/:id/runs': return reply(store.runs(id))
     case 'GET flows/:id/responses': return reply(store.responses(id))
@@ -151,8 +151,8 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       if (collectionId) {
         const { id: into, sourceUrl, updatedAt: _, ...old } = need(store.collection(String(collectionId)))
         const current = need(store.flow(need(store.flowList().find((f) => f.collectionId === into)).id))
-        const { flow, ops } = replaceFlow(current, { ...old, id: into, sourceUrl, updatedAt: '' }, given)
-        store.transaction(() => { store.saveCollection({ ...old, ops }, sourceUrl, into); store.saveFlow(flow) })
+        const { flow, ops, schemas } = replaceFlow(current, { ...old, id: into, sourceUrl, updatedAt: '' }, given)
+        store.transaction(() => { store.saveCollection({ ...old, ops, schemas }, sourceUrl, into); store.saveFlow(flow) })
         return reply(flow)
       }
       const id = uid()
@@ -167,7 +167,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       const environment = store.environments().find((e) => e.id === envId)
       // Falling back to the default values here could send requests to the wrong server.
       if (envId && !environment) throw new HttpError(404, 'That environment no longer exists. Reload the page and choose another one.')
-      const doc = { ...flow.doc, variables: runVariables(flow.doc.variables, store.globals(), envId) }
+      const doc = { ...withContracts(flow.doc, store.collections()), variables: runVariables(flow.doc.variables, store.globals(), envId) }
       const abort = new AbortController()
       res.on('close', () => abort.abort(new Error('Stopped')))
       res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' })

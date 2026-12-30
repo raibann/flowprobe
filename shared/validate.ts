@@ -89,6 +89,8 @@ function checkShape(doc: FlowDoc): string[] {
         })
         field(d, 'timeoutMs', 'number', here)
         if (d.retry !== undefined) child(d, 'retry', here, (r, retry) => { field(r, 'tries', 'number', retry); field(r, 'waitMs', 'number', retry) })
+        if (d.skipSpec !== undefined) field(d, 'skipSpec', 'boolean', here)
+        if (d.responses !== undefined) child(d, 'responses', here, (r, responses) => { for (const status of Object.keys(r)) child(r, status, responses, () => {}) })
         if (d.folder !== undefined) field(d, 'folder', 'string', here)
       } else if (d.kind === 'condition') {
         strings('left', 'right')(d, here)
@@ -99,6 +101,7 @@ function checkShape(doc: FlowDoc): string[] {
       } else if (d.kind === 'delay') field(d, 'ms', 'string', here)
     })
   })
+  if (doc.schemas !== undefined) child(doc, 'schemas', 'doc', () => {})
   list(doc.edges, 'edges', strings('source', 'target'))
   list(doc.variables, 'variables', (v, at) => { strings('key', 'value')(v, at); field(v, 'secret', 'boolean', at)
     if (v.values !== undefined) child(v, 'values', at, (o, here) => { for (const name of Object.keys(o)) field(o, name, 'string', here) })

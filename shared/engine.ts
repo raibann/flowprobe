@@ -1,3 +1,4 @@
+import { checkContract } from './contract.ts'
 import type { Check, CheckResult, FlowDoc, FlowNode, Op, PreparedRequest, RequestData, ResponseData, RunEvent, RunResult, Sender, Step } from './types.ts'
 import { evaluate, render, renderJson, type Vars } from './template.ts'
 import { display, errorMessage, getPath, uid } from './util.ts'
@@ -254,6 +255,7 @@ export async function runFlow({ doc, send, emit = () => {}, signal = new AbortCo
     if (!data.checks.some((c) => c.source === 'status')) {
       step.checks.unshift({ label: 'Status is below 400', ok: res.status < 400, actual: String(res.status) })
     }
+    if (data.responses && !data.skipSpec && req.method !== 'HEAD') step.checks.push(...checkContract(data.responses, doc.schemas ?? {}, res, json))
     if (step.checks.some((c) => !c.ok)) return
     step.saved = {}
     for (const s of data.saves) {

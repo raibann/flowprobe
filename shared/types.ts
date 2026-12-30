@@ -9,6 +9,13 @@ export type Op = 'eq' | 'neq' | 'contains' | 'exists' | 'missing' | 'lt' | 'gt' 
 export type Check = { id: string; source: CheckSource; path: string; op: Op; value: string }
 export type Save = { id: string; variable: string; source: 'body' | 'header' | 'status'; path: string }
 
+/** A JSON Schema, reduced to what contract.ts checks. */
+export type Schema = boolean | Record<string, any>
+/** Schemas by the reference that points to them, such as "#/components/schemas/Order". */
+export type Schemas = Record<string, Schema>
+/** Response schemas by status: "200", "2XX" or "default". `loose` means that the body may also be something other than JSON. */
+export type Responses = Record<string, { schema?: Schema; loose?: boolean }>
+
 export type StartData = { kind: 'start' }
 export type RequestData = {
   kind: 'request'
@@ -27,6 +34,10 @@ export type RequestData = {
   base?: RequestSpec
   /** The endpoint no longer exists in its collection. */
   missing?: boolean
+  /** Does not compare responses with the API spec. */
+  skipSpec?: boolean
+  /** Only in flow files and during a run: what the spec says about the responses. */
+  responses?: Responses
 }
 export type ConditionData = { kind: 'condition'; name: string; left: string; op: Op; right: string }
 export type LoopData = { kind: 'loop'; name: string; mode: 'count' | 'list'; source: string; item: string }
@@ -38,7 +49,7 @@ export type FlowEdge = { id: string; source: string; target: string; sourceHandl
 /** `value` is the default. `values` holds the ones for environments, see environments.ts. */
 export type Variable = { id: string; key: string; value: string; secret: boolean; values?: Record<string, string> }
 export type Environment = { id: string; name: string }
-export type FlowDoc = { nodes: FlowNode[]; edges: FlowEdge[]; variables: Variable[]; parallel: boolean }
+export type FlowDoc = { nodes: FlowNode[]; edges: FlowEdge[]; variables: Variable[]; parallel: boolean; /** The ones that `responses` of the blocks refer to. */ schemas?: Schemas }
 export type Flow = { id: string; name: string; doc: FlowDoc }
 /** A collection as listed. It owns exactly one flow, whose id and name stand for both. Nested folders are written "Orders / Admin". */
 export type FlowInfo = { id: string; collectionId: string; name: string; folder: string; lastRun: RunStatus | null }
@@ -96,12 +107,14 @@ export type PreparedRequest = {
 export type Sender = (req: PreparedRequest, signal: AbortSignal) => Promise<ResponseData>
 
 /** The flags mark changes made in the sidebar, which a sync must keep. `own` is a copy that no spec contains. */
-export type ImportedOp = { opKey: string; name: string; folder: string; request: RequestSpec; renamed?: boolean; moved?: boolean; own?: boolean }
+export type ImportedOp = { opKey: string; name: string; folder: string; request: RequestSpec; responses?: Responses; renamed?: boolean; moved?: boolean; own?: boolean }
 export type ImportedCollection = {
   name: string
   kind: 'openapi' | 'postman'
   variables: { key: string; value: string }[]
   ops: ImportedOp[]
+  /** The ones that `responses` of the requests refer to. */
+  schemas?: Schemas
   /** Kept so they can be restored, and stay away after a sync. */
   deleted?: ImportedOp[]
   warnings: string[]

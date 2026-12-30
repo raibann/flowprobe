@@ -14,6 +14,7 @@
 - JSON, text, URL-encoded and form bodies, with file uploads
 - Colored JSON, with formatting that leaves variables and long numbers as written
 - Checks on status, response time, body and headers
+- Automatic checks of each response against your OpenAPI or Swagger spec
 - Requests that are sent again until their checks pass, for work that finishes later
 - Environments, such as Staging and Production, that switch the values of variables with one click
 - Values saved from a response for later requests

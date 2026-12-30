@@ -1,12 +1,15 @@
 import { AlignLeftIcon, CheckIcon, CopyIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
-import type { Body, Check, NodeData, Op, RequestData, RequestSpec, Save, Step } from '../shared/types.ts'
+import type { Body, Check, NodeData, Op, RequestData, RequestSpec, Responses, Save, Step } from '../shared/types.ts'
+import { checkedStatuses, responseFor } from '../shared/contract.ts'
 import { MAX_TRIES, MAX_WAIT } from '../shared/engine.ts'
 import { badLine, formatJson } from '../shared/json.ts'
+import { linkedOp } from '../shared/sync.ts'
 import { uid } from '../shared/util.ts'
 import { AddButton, Choice, Code, Heading, IconButton, KVEditor, Labeled, Note, Problem, ResizeHandle, confirmDeleteBlocks, methodColor, mono, ms } from './controls.tsx'
 import { CodeArea, CodeInput, Highlight } from './highlight.tsx'
@@ -79,6 +82,9 @@ function RequestEditor({ id, data, running }: { id: string; data: RequestData; r
   const now = steps.filter((s) => s.nodeId === id)
   // An older run from the history shows only what happened in that run.
   const earlier = !now.length && !viewing ? last : undefined
+  const collections = useStore((s) => s.collections)
+  const op = useMemo(() => linkedOp(data, collections), [data, collections])
+  const fromSpec = op && !op.own && collections.some((c) => c.id === data.ref?.collectionId && c.kind === 'openapi')
   const r = data.request
   const edit = (change: Partial<RequestSpec>) => patch<RequestData>(id, { request: { ...r, ...change } })
   const body = (change: Partial<Body>) => edit({ body: { ...r.body, ...change } })
@@ -108,9 +114,9 @@ function RequestEditor({ id, data, running }: { id: string; data: RequestData; r
         {(r.body.mode === 'form' || r.body.mode === 'urlencoded') && <KVEditor rows={r.body.fields} noun="field" files={r.body.mode === 'form'} onChange={(fields) => body({ fields })} />}
         <Labeled label={t('Timeout (ms)')}>{(f) => <Input id={f} type="number" min={1} value={data.timeoutMs} onChange={(e) => patch<RequestData>(id, { timeoutMs: Math.max(1, Math.round(Number(e.target.value)) || 1) })} />}</Labeled>
       </TabsContent>
-      <TabsContent value="checks" className={cn(pane, 'border-t')}><Checks list={data.checks} onChange={(checks) => patch<RequestData>(id, { checks })} /><Retry value={data.retry} onChange={(retry) => patch<RequestData>(id, { retry })} /></TabsContent>
+      <TabsContent value="checks" className={cn(pane, 'border-t')}><Checks list={data.checks} onChange={(checks) => patch<RequestData>(id, { checks })} />{(op?.responses || fromSpec) && <SpecCheck responses={op.responses} skip={Boolean(data.skipSpec)} onChange={(skipSpec) => patch<RequestData>(id, { skipSpec })} />}<Retry value={data.retry} onChange={(retry) => patch<RequestData>(id, { retry })} /></TabsContent>
       <TabsContent value="saves" className={cn(pane, 'border-t')}><Saves list={data.saves} onChange={(saves) => patch<RequestData>(id, { saves })} /></TabsContent>
-      <TabsContent value="response" className={cn(pane, 'border-t')}><Response steps={earlier?.steps ?? now} from={earlier?.at} /></TabsContent>
+      <TabsContent value="response" className={cn(pane, 'border-t')}><Response steps={earlier?.steps ?? now} from={earlier?.at} responses={data.skipSpec ? undefined : op?.responses} /></TabsContent>
     </Tabs>
   </>
 }
@@ -171,6 +177,18 @@ function Checks({ list, onChange }: { list: Check[]; onChange: (l: Check[]) => v
   </>
 }
 
+function SpecCheck({ responses, skip, onChange }: { responses?: Responses; skip: boolean; onChange: (skip: boolean | undefined) => void }) {
+  return <>
+    <Heading>{t('API spec')}</Heading>
+    {responses
+      ? <label className="flex items-start gap-2 text-sm">
+          <Checkbox className="mt-0.5" checked={!skip} onCheckedChange={(on) => onChange(on === true ? undefined : true)} />
+          <span>{t('Check the response against the API spec')}<small className="block text-xs text-muted-foreground">{t('Compares fields, types and allowed values. The spec describes: %list.', { list: checkedStatuses(responses).join(', ') })}</small></span>
+        </label>
+      : <Note>{t('No response schema is known for this request. If the spec has one, sync the collection.')}</Note>}
+  </>
+}
+
 function Retry({ value = { tries: 1, waitMs: 1000 }, onChange }: { value?: RequestData['retry']; onChange: (r: RequestData['retry']) => void }) {
   const whole = (text: string, min: number, max: number) => Math.min(max, Math.max(min, Math.round(Number(text)) || 0))
   return <>
@@ -218,7 +236,7 @@ function Copyable({ text, label, children }: { text: () => string; label: string
 }
 
 /** `from` is set when the steps are not part of the run on screen. */
-function Response({ steps, from }: { steps: Step[]; from?: string }) {
+function Response({ steps, from, responses }: { steps: Step[]; from?: string; responses?: Responses }) {
   const [index, setIndex] = useState(-1)
   useEffect(() => setIndex(-1), [steps.length])
   const step = steps.at(index)
@@ -236,6 +254,7 @@ function Response({ steps, from }: { steps: Step[]; from?: string }) {
     {step.checks && step.checks.length > 0 && <ul className="flex flex-col gap-1 text-sm">{step.checks.map((c, i) => (
       <li key={i} className="flex gap-1.5"><span className={c.ok ? 'text-success' : 'text-destructive'}>{c.ok ? '✓' : '✗'}</span><span className="wrap-anywhere">{c.label}{!c.ok && <small className="block text-xs text-muted-foreground">{t('Got %value', { value: String(c.actual) })}</small>}</span></li>
     ))}</ul>}
+    {response && responses && responseFor(responses, response.status)?.schema === undefined && <Note>{t('The API spec does not describe a body for status %n, so it was not checked.', { n: response.status })}</Note>}
     {step.saved && Object.keys(step.saved).length > 0 && <><Heading>{t('Saved')}</Heading><Code>{Object.entries(step.saved).map(([k, v]) => <div key={k}><span className="text-variable">{k}</span> = {typeof v === 'string' ? v : JSON.stringify(v)}</div>)}</Code></>}
     {response && <>
       <Heading>{t('Body')}</Heading>

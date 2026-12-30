@@ -7,6 +7,7 @@ import { requireEnvironment, runVariables } from '../shared/environments.ts'
 import { runFlow } from '../shared/engine.ts'
 import { exportFlow, importFlow, unpackFlow } from '../shared/flowfile.ts'
 import { redact } from '../shared/redact.ts'
+import { withContracts } from '../shared/sync.ts'
 import type { Flow, RunResult, Variable } from '../shared/types.ts'
 import { uid } from '../shared/util.ts'
 import { validateFlow } from '../shared/validate.ts'
@@ -119,7 +120,7 @@ export function mcpServer(open: () => Store, version: string): McpServer {
     const store = open()
     const flow = find(store, name)
     const environment = envName ? requireEnvironment(store.environments(), envName) : undefined
-    const doc = { ...flow.doc, variables: runVariables(flow.doc.variables, store.globals(), environment?.id ?? '') }
+    const doc = { ...withContracts(flow.doc, store.collections()), variables: runVariables(flow.doc.variables, store.globals(), environment?.id ?? '') }
     const result = await runFlow({ doc, send, vars, environment: environment?.name, signal: ctx.mcpReq.signal })
     const safe = redact(result, doc.variables.map((v) => (v.key in vars ? { ...v, value: vars[v.key] } : v)))
     return text(summary(store.saveRun(flow, safe, 'cli'), flow.name, safe))

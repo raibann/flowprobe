@@ -9,6 +9,7 @@ import { runFlow } from './shared/engine.ts'
 import { exportFlow, importFlow } from './shared/flowfile.ts'
 import { redact } from './shared/redact.ts'
 import { report, type ReportFormat } from './shared/report.ts'
+import { withContracts } from './shared/sync.ts'
 import type { Flow } from './shared/types.ts'
 import { errorMessage } from './shared/util.ts'
 import { validateFlow } from './shared/validate.ts'
@@ -60,7 +61,8 @@ async function main(): Promise<number> {
   if (command === 'export') {
     if (!name || !out) throw new Error('Give a flow and a file to write.')
     const store = openDb()
-    writeFileSync(out, exportFlow(find(store.flows()), store.collections(), store.globals(), store.environments()))
+    const flow = find(store.flows())
+    writeFileSync(out, exportFlow({ ...flow, doc: withContracts(flow.doc, store.collections()) }, store.collections(), store.globals(), store.environments()))
     console.log(`Saved ${out}. Secret values were left out.`)
     return 0
   }
@@ -87,7 +89,7 @@ async function main(): Promise<number> {
   const store = values.file ? undefined : openDb()
   const flow = store ? find(store.flows()) : importFlow(readFileSync(values.file!, 'utf8'))
   const environment = values.env === undefined ? undefined : requireEnvironment(store ? store.environments() : environmentsIn(flow.doc.variables), values.env)
-  const doc = { ...flow.doc, variables: runVariables(flow.doc.variables, store?.globals() ?? [], environment?.id ?? '') }
+  const doc = { ...(store ? withContracts(flow.doc, store.collections()) : flow.doc), variables: runVariables(flow.doc.variables, store?.globals() ?? [], environment?.id ?? '') }
   // Environment variable names are upper-cased on Windows, so match them loosely.
   for (const v of doc.variables) {
     const hit = Object.keys(vars).find((k) => k !== v.key && k.toLowerCase() === v.key.toLowerCase())

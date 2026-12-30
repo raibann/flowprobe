@@ -60,6 +60,16 @@ Click a request block to open its settings.
 
 **Send** runs only that block.
 
+### Check responses against the API spec
+
+Requests from an OpenAPI or Swagger spec check their responses without any work from you. When the spec has a JSON schema for the status that came back, the body must match it: required fields, types, allowed values, limits, and the formats date, date-time, UUID and email. Each difference is listed as a failed check, such as `API spec: data.items[0].price is a number`.
+
+Fields that the spec does not mention are fine, unless it forbids them with `additionalProperties: false`. If the spec does not describe a body for the status, nothing is compared, and the response says so.
+
+A difference makes the request fail, so it follows **Fail** and saves no values. To turn this off for one block, clear **Check the response against the API spec** under **Checks**.
+
+A collection you imported with an older version has no response schemas yet. Choose **Sync with source** in its **⋯** menu to get them. The preview lists them before anything changes.
+
 ### Wait for work that finishes later
 
 Some APIs answer at once and finish the work later, such as a payment or an export. Under **Checks**, add a check for the result you wait for, such as `data.status` equals `done`, and set **Number of tries** to more than 1. The request is sent again, after the wait you choose, until every check passes. If the last try fails too, the block follows **Fail**.

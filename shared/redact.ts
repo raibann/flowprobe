@@ -1,7 +1,7 @@
 import type { RunResult, Variable } from './types.ts'
 
 const MASK = '••••••'
-const SENSITIVE = /token|secret|password|passwd|api[-_]?key|credential|basicauth/i
+export const SENSITIVE = /token|secret|password|passwd|api[-_]?key|credential|basicauth/i
 const SENSITIVE_HEADER = /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key)$/i
 const JSON_SECRET = /("[^"]*(?:token|secret|password|api_?key)[^"]*"\s*:\s*)"(?:[^"\\]|\\.)*"/gi
 const MAX_BODY = 200_000
