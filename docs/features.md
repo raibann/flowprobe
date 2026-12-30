@@ -14,6 +14,7 @@
 - JSON, text, URL-encoded and form bodies, with file uploads
 - Colored JSON, with formatting that leaves variables and long numbers as written
 - Checks on status, response time, body and headers
+- Requests that are sent again until their checks pass, for work that finishes later
 - Values saved from a response for later requests
 - Variables for one collection or for all of them, with suggestions while you type, and secrets that are masked in results
 

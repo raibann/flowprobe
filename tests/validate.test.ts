@@ -39,6 +39,13 @@ describe('flow file validation', () => {
     expect(errors).toEqual([expect.stringMatching(/^nodes\[1\]\.data\.checks\[0\]\.op must be one of: eq, /), 'nodes[1].data.saves must be a list.'])
     expect(validateFlow('{"flowprobe":1,"doc":{"nodes":[null,{"id":"a","type":"x"}],"edges":[1],"variables":[{}]}}').errors.length).toBeGreaterThan(5)
   })
+  it('checks the number of tries', () => {
+    const tries = (retry: unknown) => check({ a: [req('A', '', { retry: retry as RequestData['retry'] })] }, ['start out a'])
+    expect(tries({ tries: 10, waitMs: 0 })).toEqual(clean)
+    expect(tries({ tries: '10' })).toMatchObject({ broken: true, errors: ['nodes[1].data.retry.tries must be a number.', 'nodes[1].data.retry.waitMs must be a number.'] })
+    expect(tries({ tries: 101, waitMs: 0 }).errors).toEqual(['"A": The number of tries must be a whole number from 1 to 100.'])
+    expect(tries({ tries: 2, waitMs: -1 }).errors).toHaveLength(1)
+  })
   it('finds broken connections', () => {
     expect(check({ a: [req('A')] }, ['start out a', 'a done a2']).errors).toEqual([
       'Edge "a done a2": sourceHandle of a request block must be success or fail, not "done".', 'Edge "a done a2" ends at "a2", which does not exist.'])

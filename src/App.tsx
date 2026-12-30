@@ -313,7 +313,7 @@ function RunLog() {
             <button type="button" className="grid w-full grid-cols-[14px_minmax(120px,auto)_minmax(0,1fr)_36px_70px] gap-1.5 px-3.5 py-1 text-left tabular-nums outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" onClick={() => pick(s)}>
               <b className={{ running: 'text-primary', fail: 'text-destructive', success: 'text-success' }[s.status]}>{{ running: '•', fail: '✗', success: '✓' }[s.status]}</b>
               <span>{s.name}{s.iteration ? ` [${s.iteration}]` : ''}</span>
-              <span className={cn('truncate', s.status === 'fail' ? 'text-destructive' : 'text-muted-foreground')}>{s.error ?? s.checks?.find((c) => !c.ok)?.label ?? s.detail ?? ''}</span>
+              <span className={cn('truncate', s.status === 'fail' ? 'text-destructive' : 'text-muted-foreground')}>{s.status === 'running' && s.detail ? s.detail : s.error ?? s.checks?.find((c) => !c.ok)?.label ?? s.detail ?? ''}</span>
               <span>{s.response?.status ?? ''}</span><span className="text-right">{s.status === 'running' ? '' : ms(s.durationMs)}</span>
             </button>
           </li>

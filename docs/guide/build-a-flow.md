@@ -46,6 +46,12 @@ Click a request block to open its settings.
 
 **Send** runs only that block.
 
+### Wait for work that finishes later
+
+Some APIs answer at once and finish the work later, such as a payment or an export. Under **Checks**, add a check for the result you wait for, such as `data.status` equals `done`, and set **Number of tries** to more than 1. The request is sent again, after the wait you choose, until every check passes. If the last try fails too, the block follows **Fail**.
+
+A request that gets no answer is also tried again. Each try sends the whole request, so be careful with one that creates something.
+
 ![Saving values from a response, with the interface in Khmer](../request.png)
 
 ## How a flow runs

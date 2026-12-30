@@ -1,4 +1,4 @@
-import { findCycle, OP_LABEL } from './engine.ts'
+import { findCycle, OP_LABEL, retryProblem } from './engine.ts'
 import { importFlow } from './flowfile.ts'
 import { badLine } from './json.ts'
 import { BUILT_IN, splitName, usedNames } from './template.ts'
@@ -87,6 +87,7 @@ function checkShape(doc: FlowDoc): string[] {
           strings('variable', 'path')(s, save)
         })
         field(d, 'timeoutMs', 'number', here)
+        if (d.retry !== undefined) child(d, 'retry', here, (r, retry) => { field(r, 'tries', 'number', retry); field(r, 'waitMs', 'number', retry) })
         if (d.folder !== undefined) field(d, 'folder', 'string', here)
       } else if (d.kind === 'condition') {
         strings('left', 'right')(d, here)
@@ -181,6 +182,8 @@ function checkMeaning(doc: FlowDoc, globals: Set<string>): Problems {
     const start = (first && declared.get(first)) || url.trim()
     if (!/^(https?:\/\/|\{\{)/i.test(start)) errors.push(`${label(n)}: the URL must start with http:// or https://${first ? `, but the value of {{${first}}} does not` : ', or with a variable such as {{baseUrl}}'}.`)
     if (!(data.timeoutMs > 0)) errors.push(`${label(n)}: timeoutMs must be more than 0.`)
+    const retry = data.retry && retryProblem(data.retry)
+    if (retry) errors.push(`${label(n)}: ${retry}`)
     const line = body.mode === 'json' ? badLine(body.text) : 0
     if (line) warnings.push(`${label(n)}: the JSON body has a mistake on line ${line}.`)
     for (const c of data.checks) {

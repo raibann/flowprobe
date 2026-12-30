@@ -17,6 +17,8 @@ export type RequestData = {
   checks: Check[]
   saves: Save[]
   timeoutMs: number
+  /** Sends the request again until every check passes. `tries` counts the first one too. */
+  retry?: { tries: number; waitMs: number }
   /** Only in flow files: the sidebar folder, such as "Orders / Admin". */
   folder?: string
   /** Link to the imported endpoint, used when its collection is synced. */

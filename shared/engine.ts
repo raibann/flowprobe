@@ -3,6 +3,12 @@ import { evaluate, render, renderJson, type Vars } from './template.ts'
 import { display, errorMessage, getPath, uid } from './util.ts'
 
 const MAX_LOOP = 1000
+export const MAX_TRIES = 100
+export const MAX_WAIT = 3_600_000
+export const retryProblem = ({ tries, waitMs }: NonNullable<RequestData['retry']>): string | undefined =>
+  !(Number.isInteger(tries) && tries >= 1 && tries <= MAX_TRIES) ? `The number of tries must be a whole number from 1 to ${MAX_TRIES}.`
+  : !(waitMs >= 0 && waitMs <= MAX_WAIT) ? 'The wait between tries must be a number of milliseconds, up to one hour.'
+  : undefined
 
 export type RunOptions = {
   doc: FlowDoc
@@ -165,7 +171,7 @@ export async function runFlow({ doc, send, emit = () => {}, signal = new AbortCo
         port = step.error || step.checks?.some((c) => !c.ok) ? 'fail' : 'success'
       } else if (data.kind === 'delay') {
         const ms = Number(render(data.ms, vars))
-        if (!(ms >= 0 && ms <= 3_600_000)) throw new Error('The delay must be a number of milliseconds, up to one hour.')
+        if (!(ms >= 0 && ms <= MAX_WAIT)) throw new Error('The delay must be a number of milliseconds, up to one hour.')
         step.detail = `Waited ${ms} ms`
         await wait(ms, signal)
         port = 'done'
@@ -202,13 +208,42 @@ export async function runFlow({ doc, send, emit = () => {}, signal = new AbortCo
 
   async function runRequest(data: RequestData, step: Step, vars: Vars) {
     if (data.missing) throw new Error('This endpoint was removed from its API spec. Open the block to keep it as a standalone request, or delete it.')
+    const problem = data.retry && retryProblem(data.retry)
+    if (problem) throw new Error(problem)
+    const { tries, waitMs } = data.retry ?? { tries: 1, waitMs: 0 }
+    // Every try sends the same request, so a generated id in it stays the same.
     const req = prepare(data, vars)
     step.request = {
       method: req.method, url: req.url, headers: req.headers,
       body: req.body?.type === 'text' ? req.body.text : req.body?.fields.map((f) => `${f.key}: ${f.file ? `[file ${f.file.name}]` : f.value}`).join('\n'),
     }
+    for (let n = 1; ; n++) {
+      if (tries > 1) step.detail = `Try ${n} of ${tries}`
+      if (n > 1) {
+        step.response = step.checks = step.saved = step.error = undefined
+        emit({ type: 'step', step: { ...step } })
+      }
+      await tryRequest(data, req, step, vars)
+      const failed = Boolean(step.error) || step.checks?.some((c) => !c.ok)
+      if (!failed || n >= tries) {
+        if (tries > 1) step.detail = failed ? `Failed after ${n} tries` : `Passed on try ${n} of ${tries}`
+        return
+      }
+      emit({ type: 'step', step: { ...step } })
+      await wait(waitMs, signal)
+    }
+  }
+
+  async function tryRequest(data: RequestData, req: PreparedRequest, step: Step, vars: Vars) {
     const sent = performance.now()
-    const res = await send(req, signal)
+    let res: ResponseData
+    try {
+      res = await send(req, signal)
+    } catch (e) {
+      if (signal.aborted) throw e
+      step.error = errorMessage(e)
+      return
+    }
     const ms = Math.round(performance.now() - sent)
     step.response = res
     const json = parseBody(res)

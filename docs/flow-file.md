@@ -93,7 +93,7 @@ Log in, save the token, then use it to create an order.
 | Kind | Fields in `data`, besides `kind` and `name` | Ports for `sourceHandle` |
 |---|---|---|
 | `start` | none, and no `name` | `out` |
-| `request` | `folder`, `request`, `checks`, `saves`, `timeoutMs` | `success`, `fail` |
+| `request` | `folder`, `request`, `checks`, `saves`, `timeoutMs`, and optionally `retry` | `success`, `fail` |
 | `condition` | `left`, `op`, `right`, such as `"{{status}}"`, `"eq"`, `"paid"` | `true`, `false` |
 | `loop` | `mode` (`count` or `list`), `source`, `item` | `each`, `done` |
 | `delay` | `ms`, as text: `"500"` | `done` |
@@ -108,6 +108,8 @@ A failed request marks the whole run as failed, even when its `fail` port is con
 - `Content-Type` is added for you.
 - `json` text is a string that holds JSON. Put quotes around a variable for text (`"{{name}}"`), and none to keep a number, list or object as it is (`{{quantity}}`).
 - Files for uploads are chosen in the app. Add the form field with an empty value, and tell the user.
+
+- For work that finishes later, add `"retry": { "tries": 10, "waitMs": 1000 }` and a check for the final result. The request is sent again until every check passes. `tries` is 1 to 100 and counts the first one. Each try sends the whole request, so be careful with one that creates something.
 
 ## Checks and saved values
 

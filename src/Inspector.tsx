@@ -5,6 +5,7 @@ import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import type { Body, Check, NodeData, Op, RequestData, RequestSpec, Save, Step } from '../shared/types.ts'
+import { MAX_TRIES, MAX_WAIT } from '../shared/engine.ts'
 import { badLine, formatJson } from '../shared/json.ts'
 import { uid } from '../shared/util.ts'
 import { AddButton, Choice, Code, Heading, IconButton, KVEditor, Labeled, Note, Problem, ResizeHandle, confirmDeleteBlocks, methodColor, mono, ms } from './controls.tsx'
@@ -107,7 +108,7 @@ function RequestEditor({ id, data, running }: { id: string; data: RequestData; r
         {(r.body.mode === 'form' || r.body.mode === 'urlencoded') && <KVEditor rows={r.body.fields} noun="field" files={r.body.mode === 'form'} onChange={(fields) => body({ fields })} />}
         <Labeled label={t('Timeout (ms)')}>{(f) => <Input id={f} type="number" min={1} value={data.timeoutMs} onChange={(e) => patch<RequestData>(id, { timeoutMs: Math.max(1, Math.round(Number(e.target.value)) || 1) })} />}</Labeled>
       </TabsContent>
-      <TabsContent value="checks" className={cn(pane, 'border-t')}><Checks list={data.checks} onChange={(checks) => patch<RequestData>(id, { checks })} /></TabsContent>
+      <TabsContent value="checks" className={cn(pane, 'border-t')}><Checks list={data.checks} onChange={(checks) => patch<RequestData>(id, { checks })} /><Retry value={data.retry} onChange={(retry) => patch<RequestData>(id, { retry })} /></TabsContent>
       <TabsContent value="saves" className={cn(pane, 'border-t')}><Saves list={data.saves} onChange={(saves) => patch<RequestData>(id, { saves })} /></TabsContent>
       <TabsContent value="response" className={cn(pane, 'border-t')}><Response steps={earlier?.steps ?? now} from={earlier?.at} /></TabsContent>
     </Tabs>
@@ -170,6 +171,15 @@ function Checks({ list, onChange }: { list: Check[]; onChange: (l: Check[]) => v
   </>
 }
 
+function Retry({ value = { tries: 1, waitMs: 1000 }, onChange }: { value?: RequestData['retry']; onChange: (r: RequestData['retry']) => void }) {
+  const whole = (text: string, min: number, max: number) => Math.min(max, Math.max(min, Math.round(Number(text)) || 0))
+  return <>
+    <Heading>{t('Try again')}</Heading>
+    <Labeled label={t('Number of tries')} hint={t('Sends the request again until every check passes. Use it for work that finishes later. 1 means no second try.')}>{(f) => <Input id={f} type="number" min={1} max={MAX_TRIES} value={value.tries} onChange={(e) => onChange({ ...value, tries: whole(e.target.value, 1, MAX_TRIES) })} />}</Labeled>
+    {value.tries > 1 && <Labeled label={t('Wait between tries (ms)')}>{(f) => <Input id={f} type="number" min={0} max={MAX_WAIT} value={value.waitMs} onChange={(e) => onChange({ ...value, waitMs: whole(e.target.value, 0, MAX_WAIT) })} />}</Labeled>}
+  </>
+}
+
 function Saves({ list, onChange }: { list: Save[]; onChange: (l: Save[]) => void }) {
   const edit = (i: number, change: Partial<Save>) => onChange(list.map((c, j) => (j === i ? { ...c, ...change } : c)))
   return <>
@@ -219,7 +229,8 @@ function Response({ steps, from }: { steps: Step[]; from?: string }) {
   return <>
     {from && <Note>{t('Last response, from %date', { date: dateTime(from) })}</Note>}
     {steps.length > 1 && <Labeled label={t('Iteration')}>{(f) => <Choice id={f} value={String(index < 0 ? steps.length - 1 : index)} options={steps.map((s, i) => [String(i), s.status === 'fail' ? t('%n (failed)', { n: s.iteration ?? i + 1 }) : String(s.iteration ?? i + 1)] as const)} onChange={(v) => setIndex(Number(v))} />}</Labeled>}
-    {step.status === 'running' && <Note>{t('Waiting for the response…')}</Note>}
+    {step.detail && <Note>{step.detail}</Note>}
+    {step.status === 'running' && !response && <Note>{t('Waiting for the response…')}</Note>}
     {response && <p className="text-sm"><b className={cn('font-semibold', response.status < 400 ? 'text-success' : 'text-destructive')}>{response.status} {response.statusText}</b> {ms(step.durationMs)} · {t('%n bytes', { n: response.size.toLocaleString() })}</p>}
     {step.error && <Problem>{step.error}</Problem>}
     {step.checks && step.checks.length > 0 && <ul className="flex flex-col gap-1 text-sm">{step.checks.map((c, i) => (
