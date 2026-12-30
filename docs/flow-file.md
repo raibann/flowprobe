@@ -125,6 +125,7 @@ A failed request marks the whole run as failed, even when its `fail` port is con
 - Use them as `{{name}}` in URLs, query, headers, bodies, check values, and the fields of the other blocks. Do not use them in the `path` of a check or save.
 - A variable comes from `variables`, from a save in a block that runs earlier, or from a loop.
 - Add everything the user must provide to `variables`. Give keys, tokens and passwords `"secret": true` and an empty value. Never put a real secret in the file.
+- A variable can have other values for environments: `"values": { "Staging": "https://staging.example.com" }`, next to `value`, which is the default. Add them only when the user names the environments. Leave them out for secrets.
 - `baseUrl` includes `http://` or `https://` and has no slash at the end.
 - Built in: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`. Postman's other `$random` variables do not exist here.
 - Postman scripts are not run. Turn them into checks and saves.

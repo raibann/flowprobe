@@ -3,10 +3,10 @@ import { isAbsolute, join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import { formatGuide } from '../shared/agent.ts'
+import { requireEnvironment, runVariables } from '../shared/environments.ts'
 import { runFlow } from '../shared/engine.ts'
 import { exportFlow, importFlow, unpackFlow } from '../shared/flowfile.ts'
 import { redact } from '../shared/redact.ts'
-import { withGlobals } from '../shared/template.ts'
 import type { Flow, RunResult, Variable } from '../shared/types.ts'
 import { uid } from '../shared/util.ts'
 import { validateFlow } from '../shared/validate.ts'
@@ -45,7 +45,7 @@ const cut = (body?: string) => (body && body.length > MAX_BODY ? `${body.slice(0
 
 /** `result` must already be redacted. */
 const summary = (runId: string, flow: string, r: RunResult) => ({
-  runId, flow, status: r.status, error: r.error, startedAt: r.startedAt, durationMs: r.durationMs,
+  runId, flow, status: r.status, environment: r.environment, error: r.error, startedAt: r.startedAt, durationMs: r.durationMs,
   steps: r.steps.map((s) => ({
     name: s.name, iteration: s.iteration, status: s.status, durationMs: s.durationMs, detail: s.detail, error: s.error,
     failedChecks: s.checks?.filter((c) => !c.ok).map((c) => `${c.label} (got ${c.actual})`),
@@ -64,12 +64,16 @@ export function mcpServer(open: () => Store, version: string): McpServer {
     title: 'List flows', description: 'Lists every flow with its id, name, folder and the status of its last run.', annotations: readOnly,
   }, async () => text(open().flowList().map(({ id, name, folder, lastRun }) => ({ id, name, folder, lastRun }))))
 
+  server.registerTool('list_environments', {
+    title: 'List environments', description: 'Lists the names of the environments, such as Staging. A run without one uses the default values of the variables.', annotations: readOnly,
+  }, async () => text(open().environments().map((e) => e.name)))
+
   server.registerTool('get_flow', {
     title: 'Read a flow', description: 'Returns a flow in the flow file format, with the global variables it uses. Values of secret variables are left out.', annotations: readOnly,
     inputSchema: z.object({ flow: flowName }),
   }, async ({ flow }) => {
     const store = open()
-    return text(exportFlow(find(store, flow), store.collections(), store.globals()))
+    return text(exportFlow(find(store, flow), store.collections(), store.globals(), store.environments()))
   })
 
   server.registerTool('get_flow_format', {
@@ -96,7 +100,7 @@ export function mcpServer(open: () => Store, version: string): McpServer {
     const store = open()
     const { errors, warnings } = validateFlow(file, store.globals())
     if (errors.length) return text({ errors, warnings }, true)
-    const given = importFlow(file)
+    const given = store.adoptEnvironments(importFlow(file))
     const collectionId = uid()
     const { flow, content } = unpackFlow({ ...given, name: store.freeName(given.name) }, collectionId)
     const { id, name } = store.create(flow, content, null, '', collectionId)
@@ -108,13 +112,15 @@ export function mcpServer(open: () => Store, version: string): McpServer {
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     inputSchema: z.object({
       flow: flowName,
+      environment: z.string().optional().describe('Name of the environment, from list_environments. Without it, the default values are used. Never pick one that the user did not name.'),
       variables: z.record(z.string(), z.string()).optional().describe('Values for this run only, such as {"baseUrl": "http://localhost:3000"}'),
     }),
-  }, async ({ flow: name, variables: vars = {} }, ctx) => {
+  }, async ({ flow: name, variables: vars = {}, environment: envName }, ctx) => {
     const store = open()
     const flow = find(store, name)
-    const doc = { ...flow.doc, variables: withGlobals(flow.doc.variables, store.globals()) }
-    const result = await runFlow({ doc, send, vars, signal: ctx.mcpReq.signal })
+    const environment = envName ? requireEnvironment(store.environments(), envName) : undefined
+    const doc = { ...flow.doc, variables: runVariables(flow.doc.variables, store.globals(), environment?.id ?? '') }
+    const result = await runFlow({ doc, send, vars, environment: environment?.name, signal: ctx.mcpReq.signal })
     const safe = redact(result, doc.variables.map((v) => (v.key in vars ? { ...v, value: vars[v.key] } : v)))
     return text(summary(store.saveRun(flow, safe, 'cli'), flow.name, safe))
   })
@@ -124,7 +130,7 @@ export function mcpServer(open: () => Store, version: string): McpServer {
     inputSchema: z.object({ flow: flowName, limit: z.number().int().min(1).max(100).default(10) }),
   }, async ({ flow, limit }) => {
     const store = open()
-    return text(store.runs(find(store, flow).id).slice(0, limit).map(({ id, status, startedAt, durationMs }) => ({ runId: id, status, startedAt, durationMs })))
+    return text(store.runs(find(store, flow).id).slice(0, limit).map(({ id, status, environment, startedAt, durationMs }) => ({ runId: id, status, environment: environment ?? undefined, startedAt, durationMs })))
   })
 
   server.registerTool('get_run', {

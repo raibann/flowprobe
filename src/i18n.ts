@@ -131,6 +131,19 @@ const km = {
   'Report:': 'របាយការណ៍៖',
   'Clear results': 'សម្អាតលទ្ធផល',
 
+  // Environments
+  'Default': 'លំនាំដើម',
+  'Environments': 'បរិស្ថាន',
+  'Environment: %name': 'បរិស្ថាន៖ %name',
+  'Manage environments': 'គ្រប់គ្រងបរិស្ថាន',
+  'Add environment': 'បន្ថែមបរិស្ថាន',
+  'For example Staging and Production. Each variable can have its own value in each one, and uses its default value where it has none.': 'ឧទាហរណ៍ Staging និង Production។ អថេរនីមួយៗអាចមានតម្លៃផ្ទាល់ខ្លួនក្នុងបរិស្ថាននីមួយៗ ហើយប្រើតម្លៃលំនាំដើម បើគ្មានតម្លៃផ្ទាល់ខ្លួន។',
+  'Give every environment a name.': 'ដាក់ឈ្មោះឱ្យបរិស្ថាននីមួយៗ។',
+  'Two environments have the same name.': 'មានបរិស្ថានពីរឈ្មោះដូចគ្នា។',
+  'The values that variables have for it are deleted too, in every collection. Default values stay. This cannot be undone.': 'តម្លៃអថេរសម្រាប់បរិស្ថាននេះក៏ត្រូវលុបដែរ ក្នុងគ្រប់បណ្ដុំ។ តម្លៃលំនាំដើមនៅដដែល។ សកម្មភាពនេះមិនអាចត្រឡប់វិញបានទេ។',
+  'These are the values for %name. Where one is empty, the default value is used.': 'នេះជាតម្លៃសម្រាប់ %name។ បើតម្លៃណាទទេ តម្លៃលំនាំដើមត្រូវបានប្រើ។',
+  'Default: %value': 'លំនាំដើម៖ %value',
+
   // Sidebar
   'Library': 'បណ្ណាល័យ',
   'Requests': 'សំណើ',

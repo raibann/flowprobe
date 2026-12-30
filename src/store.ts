@@ -2,11 +2,11 @@ import type { Connection, EdgeChangeset, NodeChangeset } from '@xyflow/react'
 import { useMemo } from 'react'
 import { toast } from 'sonner'
 import { create } from 'zustand'
-import type { Collection, Flow, FlowEdge, FlowInfo, FlowNode, ImportedOp, LastSent, NodeData, RunResult, RunSummary, Step, Variable } from '../shared/types.ts'
+import type { Collection, Environment, Flow, FlowEdge, FlowInfo, FlowNode, ImportedOp, LastSent, NodeData, RunResult, RunSummary, Step, Variable } from '../shared/types.ts'
 import type { LibraryEdit } from '../shared/library.ts'
 import { blocksOf, placeOp } from '../shared/sync.ts'
 import { arrange } from '../shared/layout.ts'
-import { withGlobals } from '../shared/template.ts'
+import { mapKeys, runVariables } from '../shared/environments.ts'
 import { errorMessage, requestNode, uid, wasSent } from '../shared/util.ts'
 import { api } from './api.ts'
 import { t } from './i18n.ts'
@@ -43,6 +43,9 @@ type State = OpenFlow & {
   collections: Collection[]
   /** Variables that every collection can use. */
   globals: Variable[]
+  environments: Environment[]
+  /** Id of the environment that runs use, or empty for the default values. */
+  environment: string
   /** Ids of the open tabs, from left to right. */
   tabs: string[]
   parked: Record<string, OpenFlow>
@@ -52,7 +55,7 @@ const blank: OpenFlow = {
   id: '', name: '', nodes: [], edges: [], variables: [], parallel: false,
   selected: null, steps: [], lastSent: {}, summary: null, viewing: null, runId: null, running: null, runs: [], saving: 'saved', undo: [],
 }
-export const useStore = create<State>(() => ({ ...blank, ready: false, flows: [], collections: [], globals: [], tabs: [], parked: {} }))
+export const useStore = create<State>(() => ({ ...blank, ready: false, flows: [], collections: [], globals: [], environments: [], environment: '', tabs: [], parked: {} }))
 const set = useStore.setState
 const get = useStore.getState
 
@@ -123,11 +126,29 @@ useStore.subscribe((s, p) => {
   clearTimeout(globalsTimer)
   globalsTimer = setTimeout(() => void attempt(flushGlobals), 600)
 })
-/** The variables the open flow runs with: its own and the global ones. */
+/** The variables the open flow runs with: its own and the global ones, for the chosen environment. */
 export function useAllVariables() {
   const own = useStore((s) => s.variables)
   const globals = useStore((s) => s.globals)
-  return useMemo(() => withGlobals(own, globals), [own, globals])
+  const environment = useStore((s) => s.environment)
+  return useMemo(() => runVariables(own, globals, environment), [own, globals, environment])
+}
+
+const ENVIRONMENT = 'flowprobe-environment'
+export function pickEnvironment(environment: string) {
+  localStorage.setItem(ENVIRONMENT, environment)
+  set({ environment })
+}
+/** The server also deletes the values of environments that are gone, so the open flows have to forget them too. */
+export async function saveEnvironments(list: Environment[]) {
+  const open = () => [get(), ...Object.values(get().parked)].map((f) => f.id).filter(Boolean)
+  await Promise.all([...open().map((id) => flush(id)), flushGlobals()])
+  const environments = await api.saveEnvironments(list)
+  const keep = (id: string) => (environments.some((e) => e.id === id) ? id : undefined)
+  for (const id of open()) update(id, (f) => ({ variables: mapKeys(f.variables, keep) }))
+  set((s) => ({ environments, globals: mapKeys(s.globals, keep) }))
+  if (!keep(get().environment)) pickEnvironment('')
+  await Promise.all([...open().map((id) => flush(id)), flushGlobals()])
 }
 
 window.addEventListener('beforeunload', (e) => {
@@ -164,7 +185,7 @@ function show(flow: OpenFlow) {
   set((s) => {
     const { [flow.id]: _, ...parked } = s.parked
     if (s.id && s.id !== flow.id && (s.tabs.includes(s.id) || s.running)) {
-      const { ready, flows, collections, globals, tabs, parked: __, ...current } = s
+      const { ready, flows, collections, globals, environments, environment, tabs, parked: __, ...current } = s
       parked[s.id] = current
     }
     return { ...flow, parked, tabs: !flow.id || s.tabs.includes(flow.id) ? s.tabs : [...s.tabs, flow.id] }
@@ -206,7 +227,9 @@ export async function editCollection(id: string, edit: LibraryEdit) {
 
 export async function boot() {
   await refresh()
-  const { flows } = get()
+  const { flows, environments } = get()
+  const chosen = localStorage.getItem(ENVIRONMENT) ?? ''
+  if (environments.some((e) => e.id === chosen)) set({ environment: chosen })
   const exists = (id: string | null) => flows.some((f) => f.id === id)
   const firstVisit = localStorage.getItem(TABS) === null
   set({ tabs: readTabs().filter(exists) })
@@ -366,11 +389,13 @@ export async function run(only?: string) {
   update(id, (s) => ({ running: controller, viewing: null, runId: only ? s.runId : null, steps: only ? s.steps.filter((x) => x.nodeId !== only) : [], summary: only ? s.summary : null }))
   try {
     await Promise.all([flush(id), flushGlobals()])
-    // A single block can reuse values saved by the last live run, such as an access token.
-    const vars = only && !before.viewing ? before.summary?.variables : undefined
-    const start = new Set(withGlobals(before.variables, before.globals).map((v) => v.key))
+    // A single block can reuse values saved by the last live run, such as an access token. One from another environment must not be sent there.
+    const { environment } = before
+    const name = before.environments.find((e) => e.id === environment)?.name
+    const vars = only && !before.viewing && before.summary?.environment === name ? before.summary?.variables : undefined
+    const start = new Set(runVariables(before.variables, before.globals, environment).map((v) => v.key))
     const carried = vars && Object.fromEntries(Object.entries(vars).filter(([k]) => !start.has(k)))
-    await api.execute(id, { only, vars: carried }, controller.signal, (e) => {
+    await api.execute(id, { only, vars: carried, environment }, controller.signal, (e) => {
       if (e.type === 'step') {
         update(id, (s) => {
           const i = s.steps.findIndex((x) => x.id === e.step.id)

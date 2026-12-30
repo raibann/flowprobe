@@ -1,6 +1,7 @@
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize, sep } from 'node:path'
+import { environmentProblem, runVariables } from '../shared/environments.ts'
 import { runFlow } from '../shared/engine.ts'
 import { exportFlow, importFlow, replaceFlow, unpackFlow } from '../shared/flowfile.ts'
 import { editLibrary, findTwin, keepEdits, relink, replacedBySpec, type LibraryEdit } from '../shared/library.ts'
@@ -9,8 +10,7 @@ import { parsePostman } from '../shared/postman.ts'
 import { redact } from '../shared/redact.ts'
 import { report, type ReportFormat } from '../shared/report.ts'
 import { previewSync, syncFlow } from '../shared/sync.ts'
-import { withGlobals } from '../shared/template.ts'
-import type { Flow, RunEvent, Variable } from '../shared/types.ts'
+import type { Environment, Flow, RunEvent, Variable } from '../shared/types.ts'
 import { errorMessage, folderPath, startDoc, uid } from '../shared/util.ts'
 import { validateFlow } from '../shared/validate.ts'
 import { openStore } from './db.ts'
@@ -86,8 +86,16 @@ function checkFlow(f: Partial<Flow>): Flow {
 
 function checkVariables(list: unknown): Variable[] {
   const ok = (v: Partial<Variable> | null) => typeof v?.id === 'string' && typeof v.key === 'string' && typeof v.value === 'string' && typeof v.secret === 'boolean'
+    && (v.values === undefined || (typeof v.values === 'object' && v.values !== null && Object.values(v.values).every((x) => typeof x === 'string')))
   if (!Array.isArray(list) || !list.every(ok)) throw new HttpError(400, 'The variables are incomplete.')
-  return list.map(({ id, key, value, secret }) => ({ id, key, value, secret }))
+  return list.map(({ id, key, value, secret, values }) => ({ id, key, value, secret, ...(values && { values }) }))
+}
+
+function checkEnvironments(list: unknown): Environment[] {
+  if (!Array.isArray(list) || !list.every((e) => typeof e?.id === 'string' && e.id && typeof e.name === 'string')) throw new HttpError(400, 'The environments are incomplete.')
+  const problem = environmentProblem(list)
+  if (problem) throw new HttpError(400, problem === 'empty' ? 'Give every environment a name.' : 'Two environments have the same name.')
+  return list.map(({ id, name }) => ({ id, name: name.trim() }))
 }
 
 async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
@@ -107,8 +115,13 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
 
   switch (route) {
     case 'GET state':
-      return reply({ flows: store.flowList(), collections: store.collections(), globals: store.globals() })
+      return reply({ flows: store.flowList(), collections: store.collections(), globals: store.globals(), environments: store.environments() })
     case 'PUT globals': return store.saveGlobals(checkVariables((await body()).variables)), reply({ ok: true })
+    case 'PUT environments': {
+      const list = checkEnvironments((await body()).environments)
+      store.saveEnvironments(list)
+      return reply(list)
+    }
     case 'GET flows/:id': return reply(need(store.flow(id)))
     case 'PUT flows/:id': {
       const flow = checkFlow({ ...(await body()), id })
@@ -125,7 +138,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     case 'DELETE flows/:id': return store.remove(id), reply({ ok: true })
     case 'GET flows/:id/export': {
       const f = need(store.flow(id))
-      return download(`${f.name.replace(/[\\/:*?"<>|]/g, '-')}.json`, 'application/json', exportFlow(f, store.collections(), store.globals()))
+      return download(`${f.name.replace(/[\\/:*?"<>|]/g, '-')}.json`, 'application/json', exportFlow(f, store.collections(), store.globals(), store.environments()))
     }
     case 'GET flows/:id/runs': return reply(store.runs(id))
     case 'GET flows/:id/responses': return reply(store.responses(id))
@@ -134,7 +147,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       const { text, collectionId } = await body()
       const { broken, errors } = validateFlow(String(text), store.globals())
       if (broken) throw new HttpError(422, errors[0])
-      const given = importFlow(String(text))
+      const given = store.adoptEnvironments(importFlow(String(text)))
       if (collectionId) {
         const { id: into, sourceUrl, updatedAt: _, ...old } = need(store.collection(String(collectionId)))
         const current = need(store.flow(need(store.flowList().find((f) => f.collectionId === into)).id))
@@ -149,14 +162,17 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     // Takes the file itself, so an agent in another project can check its work.
     case 'POST flow-validate': return reply(validateFlow((await readBody(req)).toString(), store.globals()))
     case 'POST flows/:id/run': {
-      const { only, vars } = (await body()) as { only?: string; vars?: Record<string, unknown> }
+      const { only, vars, environment: envId = '' } = (await body()) as { only?: string; vars?: Record<string, unknown>; environment?: string }
       const flow = need(store.flow(id))
-      const doc = { ...flow.doc, variables: withGlobals(flow.doc.variables, store.globals()) }
+      const environment = store.environments().find((e) => e.id === envId)
+      // Falling back to the default values here could send requests to the wrong server.
+      if (envId && !environment) throw new HttpError(404, 'That environment no longer exists. Reload the page and choose another one.')
+      const doc = { ...flow.doc, variables: runVariables(flow.doc.variables, store.globals(), envId) }
       const abort = new AbortController()
       res.on('close', () => abort.abort(new Error('Stopped')))
       res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' })
       const write = (e: RunEvent) => { if (!res.destroyed) res.write(`${JSON.stringify(e)}\n`) }
-      const result = await runFlow({ doc, send, emit: write, signal: abort.signal, only, vars })
+      const result = await runFlow({ doc, send, emit: write, signal: abort.signal, only, vars, environment: environment?.name })
       // The flow may have been deleted while it was running.
       let runId: string | undefined
       if (store.flow(id)) {

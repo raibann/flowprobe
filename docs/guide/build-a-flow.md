@@ -35,6 +35,20 @@ Type `{` to pick one from a list. Variables that still need a value are red. The
 
 ![Variables in the sidebar, with the interface in Khmer](../variables.png)
 
+### Use environments
+
+An environment is a set of values for another server, such as Staging or Production. Click **Default** at the top right, choose **Manage environments** and add them by name.
+
+Then choose one from the same menu. The variables in the sidebar now show its values: type the ones that differ, and leave the others empty to use the default value. This works for collection and global variables, and secrets stay secret in every environment.
+
+Runs use the environment you see at the top right. The history and reports show its name. After you switch, **Send** no longer uses values from the last run, such as an access token, so a token from one server is never sent to another.
+
+::: warning
+A variable without a value for the environment uses its default. Before you run against Production, check the variables that decide where requests go and who sends them.
+:::
+
+Deleting an environment also deletes its values in every collection.
+
 These are built in: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}` and `{{$randomInt}}`.
 
 ## Check responses and save values

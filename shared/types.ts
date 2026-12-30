@@ -35,7 +35,9 @@ export type NodeData = StartData | RequestData | ConditionData | LoopData | Dela
 
 export type FlowNode = { id: string; type: NodeData['kind']; position: { x: number; y: number }; data: NodeData }
 export type FlowEdge = { id: string; source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }
-export type Variable = { id: string; key: string; value: string; secret: boolean }
+/** `value` is the default. `values` holds the ones for environments, see environments.ts. */
+export type Variable = { id: string; key: string; value: string; secret: boolean; values?: Record<string, string> }
+export type Environment = { id: string; name: string }
 export type FlowDoc = { nodes: FlowNode[]; edges: FlowEdge[]; variables: Variable[]; parallel: boolean }
 export type Flow = { id: string; name: string; doc: FlowDoc }
 /** A collection as listed. It owns exactly one flow, whose id and name stand for both. Nested folders are written "Orders / Admin". */
@@ -74,6 +76,8 @@ export type LastSent = { at: string; steps: Step[] }
 export type RunStatus = 'passed' | 'failed' | 'stopped'
 export type RunResult = {
   status: RunStatus
+  /** Name of the environment, unless the default values were used. */
+  environment?: string
   error?: string
   startedAt: string
   durationMs: number
@@ -105,4 +109,4 @@ export type ImportedCollection = {
 export type Collection = ImportedCollection & { id: string; sourceUrl: string | null; updatedAt: string }
 export type OpChange = { opKey: string; name: string; method: string; changes: string[]; usedIn: string[] }
 export type SyncPreview = { name: string; added: OpChange[]; changed: OpChange[]; removed: OpChange[]; unchanged: number; warnings: string[] }
-export type RunSummary = { id: string; flowId: string; flowName: string; status: RunStatus; startedAt: string; durationMs: number; trigger: 'app' | 'cli' }
+export type RunSummary = { id: string; flowId: string; flowName: string; status: RunStatus; startedAt: string; durationMs: number; trigger: 'app' | 'cli'; environment: string | null }

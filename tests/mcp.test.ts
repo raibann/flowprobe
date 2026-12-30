@@ -52,7 +52,7 @@ afterAll(async () => {
 test('says which tools only read and which send requests', async () => {
   const { tools } = await client.listTools()
   expect(tools.filter((t) => !t.annotations?.readOnlyHint).map((t) => [t.name, t.annotations?.destructiveHint])).toEqual([['create_flow', false], ['run_flow', true]])
-  expect(tools.map((t) => t.name).sort()).toEqual(['create_flow', 'get_flow', 'get_flow_format', 'get_run', 'list_flows', 'list_runs', 'run_flow', 'validate_flow'])
+  expect(tools.map((t) => t.name).sort()).toEqual(['create_flow', 'get_flow', 'get_flow_format', 'get_run', 'list_environments', 'list_flows', 'list_runs', 'run_flow', 'validate_flow'])
 })
 
 test('writes, runs and reads a flow without showing secrets', async () => {
@@ -74,6 +74,20 @@ test('writes, runs and reads a flow without showing secrets', async () => {
   expect((await call('list_flows')).json()).toEqual([{ id, name: 'Create an order', folder: '', lastRun: 'passed' }])
   // The values were for that run only.
   expect((await call('get_flow', { flow: id })).text).not.toMatch(/hunter2|127\.0\.0\.1/)
+})
+
+test('runs with the values of an environment, and refuses one that does not exist', async () => {
+  const flow = structuredClone(example)
+  flow.name = 'With environments'
+  flow.doc.variables[0].values = { Staging: `${baseUrl}/staging` }
+  await call('create_flow', { flow })
+  expect((await call('list_environments')).json()).toEqual(['Staging'])
+  seen.length = 0
+  const run = (await call('run_flow', { flow: flow.name, environment: 'staging', variables: { password: 'hunter2-secret' } })).json()
+  expect(run.environment).toBe('Staging')
+  expect(seen).toEqual(['POST /staging/auth/login'])
+  expect(await call('run_flow', { flow: flow.name, environment: 'Live' })).toMatchObject({ failed: true, text: expect.stringContaining('There is: Staging.') })
+  expect(seen).toHaveLength(1)
 })
 
 test('refuses a broken flow and explains mistakes', async () => {

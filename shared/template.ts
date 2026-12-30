@@ -87,7 +87,9 @@ export function withGlobals(own: Variable[], globals: Variable[]): Variable[] {
   const shared = new Map(globals.filter((g) => g.key).map((g) => [g.key, g]))
   const merged = own.map((v) => {
     const g = shared.get(v.key)
-    return g && v.value === '' ? { ...v, value: g.value, secret: v.secret || g.secret } : v
+    if (!g || v.value !== '') return v
+    const values = { ...g.values, ...v.values }
+    return { ...v, value: g.value, secret: v.secret || g.secret, ...(Object.keys(values).length && { values }) }
   })
   const names = new Set(own.map((v) => v.key))
   return [...merged, ...[...shared.values()].filter((g) => !names.has(g.key))]

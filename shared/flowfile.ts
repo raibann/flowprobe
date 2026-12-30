@@ -1,5 +1,6 @@
+import { mapKeys } from './environments.ts'
 import { usedVariables, withGlobals } from './template.ts'
-import type { Collection, Flow, FlowDoc, ImportedCollection, ImportedOp, RequestSpec, Variable } from './types.ts'
+import type { Collection, Environment, Flow, FlowDoc, ImportedCollection, ImportedOp, RequestSpec, Variable } from './types.ts'
 import { folderPath, uid } from './util.ts'
 
 /** The variables of a flow, with the global ones it uses, so the file also works on another computer. */
@@ -7,19 +8,20 @@ function portable(doc: FlowDoc, globals: Variable[]): Variable[] {
   const all = withGlobals(doc.variables, globals)
   const needed = new Set([...doc.variables.map((v) => v.key), ...doc.nodes.flatMap((n) => usedVariables(n.data))])
   // A value can use other variables. Names added here are visited too.
-  for (const name of needed) for (const v of all) if (v.key === name) for (const x of usedVariables({ kind: 'delay', name: '', ms: v.value })) needed.add(x)
+  for (const name of needed) for (const v of all) if (v.key === name) for (const ms of [v.value, ...Object.values(v.values ?? {})]) for (const x of usedVariables({ kind: 'delay', name: '', ms })) needed.add(x)
   return all.filter((v) => needed.has(v.key))
 }
 
-/** Portable JSON for sharing and CI. Secret values are left out. `collections` adds the folder of each request. */
-export function exportFlow(f: Flow, collections: Collection[] = [], globals: Variable[] = []): string {
+/** Portable JSON for sharing and CI. Secret values are left out. `collections` adds the folder of each request, and `environments` the names for their values. */
+export function exportFlow(f: Flow, collections: Collection[] = [], globals: Variable[] = [], environments: Environment[] = []): string {
   const nodes = f.doc.nodes.map((n) => {
     if (n.data.kind !== 'request' || !n.data.ref) return n
     const { collectionId, opKey } = n.data.ref
     const folder = collections.find((c) => c.id === collectionId)?.ops.find((o) => o.opKey === opKey)?.folder
     return folder ? { ...n, data: { ...n.data, folder } } : n
   })
-  const variables = portable(f.doc, globals).map((v) => (v.secret ? { ...v, value: '' } : v))
+  const named = mapKeys(portable(f.doc, globals), (id) => environments.find((e) => e.id === id)?.name)
+  const variables = named.map(({ values, ...v }) => (v.secret ? { ...v, value: '' } : { ...v, ...(values && { values }) }))
   return JSON.stringify({ flowprobe: 1, name: f.name, doc: { ...f.doc, nodes, variables } }, null, 2)
 }
 
@@ -81,7 +83,10 @@ export function unpackFlow(flow: Flow, collectionId: string, known: ImportedOp[]
 export function replaceFlow(old: Flow, c: Collection, next: Flow): { flow: Flow; ops: ImportedOp[] } {
   const { flow, content } = unpackFlow(next, c.id, [...c.ops, ...(c.deleted ?? [])])
   const given = new Map(next.doc.variables.map((v) => [v.key, v]))
-  const mine = old.doc.variables.map((v) => (v.value === '' && given.get(v.key)?.value ? { ...v, value: given.get(v.key)!.value } : v))
+  const mine = old.doc.variables.map((v) => {
+    const from = given.get(v.key)
+    return from ? { ...v, value: v.value || from.value, ...(from.values && { values: { ...from.values, ...v.values } }) } : v
+  })
   const names = new Set(mine.map((v) => v.key))
   return { flow: { ...old, doc: { ...flow.doc, variables: [...mine, ...next.doc.variables.filter((v) => !names.has(v.key))] } }, ops: [...c.ops, ...content.ops] }
 }

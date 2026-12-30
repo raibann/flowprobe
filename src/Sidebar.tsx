@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { Tooltip, TooltipContent, TooltipTrigger } from '@/components/ui/tooltip'
 import { cn } from '@/lib/utils'
+import { envValue, forEnvironment, hasValue, setEnvValue } from '../shared/environments.ts'
 import { providedVariables, usedVariables } from '../shared/template.ts'
 import type { Variable } from '../shared/types.ts'
 import { uid } from '../shared/util.ts'
@@ -79,10 +80,12 @@ const bare = cn(mono, 'h-7 rounded-md border-0 px-1.5 shadow-none dark:bg-transp
 /** The variables of the open collection, and the global ones that every collection shares. */
 function Variables() {
   const [scope, setScope] = useState('own')
+  const environment = useStore((s) => s.environments.find((e) => e.id === s.environment)?.name)
   return <>
     <Tabs value={scope} onValueChange={setScope} className="shrink-0">
       <TabsList className="w-full"><TabsTrigger value="own">{t('Collection')}</TabsTrigger><TabsTrigger value="global">{t('Global')}</TabsTrigger></TabsList>
     </Tabs>
+    {environment && <p role="status" className="rounded-md bg-primary/10 px-2 py-1.5 text-xs wrap-anywhere">{t('These are the values for %name. Where one is empty, the default value is used.', { name: environment })}</p>}
     {scope === 'own' ? <OwnVariables onGlobal={() => setScope('global')} /> : <GlobalVariables />}
   </>
 }
@@ -93,12 +96,13 @@ function OwnVariables({ onGlobal }: { onGlobal: () => void }) {
   const variables = useStore((s) => s.variables)
   const globals = useStore((s) => s.globals)
   const nodes = useStore((s) => s.nodes)
+  const environment = useStore((s) => s.environment)
   const all = useAllVariables()
   if (!id) return <Note>{t('Open a flow first.')}</Note>
   const used = [...new Set(nodes.flatMap((n) => usedVariables(n.data)))]
   const provided = providedVariables({ nodes, variables: all })
   const listed = new Set(variables.map((v) => v.key))
-  const shared = new Set(globals.filter((g) => g.value !== '').map((g) => g.key))
+  const shared = new Set(forEnvironment(globals, environment).filter((g) => g.value !== '').map((g) => g.key))
   const needed = (key: string) => used.includes(key) && !provided.has(key)
   // Variables that blocks use but nobody added. Typing a value adds them under the same id, which keeps the focus.
   const absent: Variable[] = used.filter((key) => needed(key) && !listed.has(key)).map((key) => {
@@ -106,13 +110,14 @@ function OwnVariables({ onGlobal }: { onGlobal: () => void }) {
     while (variables.some((v) => v.id === id)) id += '-'
     return { id, key, value: '', secret: /password|secret|token|key/i.test(key) }
   })
-  const fromGlobal = used.filter((key) => shared.has(key) && !variables.some((v) => v.key === key && v.value !== ''))
+  const filled = new Set(forEnvironment(variables, environment).filter((v) => v.value !== '').map((v) => v.key))
+  const fromGlobal = used.filter((key) => shared.has(key) && !filled.has(key))
   const share = (v: Variable) => useStore.setState({ variables: variables.filter((x) => x.id !== v.id), globals: [...globals.filter((g) => g.key !== v.key), { ...v, id: uid() }] })
   return <>
     <Note>{t('Only %name can use these. Write them as {{name}} in any field.', { name })}</Note>
     {fromGlobal.length > 0 && <button type="button" className="rounded-sm text-left text-xs wrap-anywhere text-muted-foreground outline-none hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring" onClick={onGlobal}>{t('From Global:')} <span className="font-mono text-variable">{fromGlobal.join(', ')}</span></button>}
     <VariableList variables={variables} absent={absent} needed={needed} onChange={(list) => useStore.setState({ variables: list })}
-      hint={(v) => shared.has(v.key) && (v.value ? t('Used instead of the global value') : t('Empty, so the global value is used'))}
+      hint={(v) => shared.has(v.key) && (filled.has(v.key) ? t('Used instead of the global value') : t('Empty, so the global value is used'))}
       action={(v) => !shared.has(v.key) && <IconButton icon={GlobeIcon} label={t('Make global, so every collection can use it')} className="text-muted-foreground" disabled={!v.key || !variables.includes(v)} onClick={() => share(v)} />} />
   </>
 }
@@ -138,7 +143,8 @@ type VariableListProps = {
 }
 function VariableList({ variables, onChange, absent = [], needed = () => false, hint, action, confirmRemove }: VariableListProps) {
   const list = useRef<HTMLUListElement>(null)
-  const empty = absent.length + variables.filter((v) => needed(v.key) && !v.value).length
+  const environment = useStore((s) => s.environment)
+  const empty = absent.length + variables.filter((v) => needed(v.key)).length
   const edit = (v: Variable, change: Partial<Variable>) => onChange(variables.some((x) => x.id === v.id) ? variables.map((x) => (x.id === v.id ? { ...x, ...change } : x)) : [...variables, { ...v, ...change }])
   const focus = (selector: string) => list.current?.querySelector<HTMLInputElement>(selector)?.focus()
   const add = () => {
@@ -146,7 +152,7 @@ function VariableList({ variables, onChange, absent = [], needed = () => false, 
     focus('[data-name=""]')
   }
   const remove = async (v: Variable) => {
-    if (v.key && v.value && confirmRemove && !(await confirmRemove(v.key))) return
+    if (v.key && hasValue(v) && confirmRemove && !(await confirmRemove(v.key))) return
     onChange(variables.filter((x) => x.id !== v.id))
   }
   return <>
@@ -155,7 +161,9 @@ function VariableList({ variables, onChange, absent = [], needed = () => false, 
       {[...variables, ...absent].map((v) => {
         const name = v.key || t('variable')
         const isAbsent = !variables.includes(v)
-        const isEmpty = !v.value && needed(v.key)
+        const value = environment ? envValue(v, environment) : v.value
+        const isEmpty = !value && needed(v.key)
+        const fallback = environment && v.value ? t('Default: %value', { value: v.secret ? '••••••' : v.value }) : ''
         const note = hint?.(v)
         return (
           <li key={v.id} className="p-1">
@@ -165,7 +173,7 @@ function VariableList({ variables, onChange, absent = [], needed = () => false, 
               <IconButton icon={v.secret ? LockIcon : LockOpenIcon} label={v.secret ? t('Secret: hidden here, in history, reports and exports. Click to stop hiding it') : t('Hide the value as a secret')} className={v.secret ? 'text-primary' : 'text-muted-foreground'} disabled={isAbsent} onClick={() => edit(v, { secret: !v.secret })} />
               <IconButton icon={Trash2Icon} label={t('Remove %name', { name })} className="text-muted-foreground" disabled={isAbsent} onClick={() => void remove(v)} />
             </div>
-            <Input className={cn(bare, isEmpty && 'placeholder:text-destructive')} data-empty={isEmpty || undefined} value={v.value} type={v.secret ? 'password' : 'text'} autoComplete="off" aria-label={t('Value of %name', { name })} placeholder={isEmpty ? t('Enter a value') : t('value')} spellCheck={false} onChange={(e) => edit(v, { value: e.target.value })} />
+            <Input className={cn(bare, isEmpty && 'placeholder:text-destructive')} data-empty={isEmpty || undefined} value={value} type={v.secret ? 'password' : 'text'} autoComplete="off" aria-label={t('Value of %name', { name })} placeholder={isEmpty ? t('Enter a value') : fallback || t('value')} spellCheck={false} onChange={(e) => edit(v, environment ? { values: setEnvValue(v, environment, e.target.value).values } : { value: e.target.value })} />
             {note && <p className="px-1.5 pb-1 text-xs text-muted-foreground">{note}</p>}
           </li>
         )
@@ -190,7 +198,7 @@ function History() {
   return <>
     <div className="flex flex-col gap-0.5">{runs.map((r) => (
       <Button type="button" variant="ghost" key={r.id} className={cn(rowButton, 'flex-col items-start gap-0.5 px-2', viewing === r.id && 'bg-muted')} aria-pressed={viewing === r.id} onClick={() => void attempt(() => openRun(r))}>
-        <span><b className={cn('font-semibold', STATUS[r.status][1])}>{t(STATUS[r.status][0])}</b> {ms(r.durationMs)}{r.trigger === 'cli' ? ' · CLI' : ''}</span>
+        <span><b className={cn('font-semibold', STATUS[r.status][1])}>{t(STATUS[r.status][0])}</b> {ms(r.durationMs)}{r.trigger === 'cli' ? ' · CLI' : ''}{r.environment ? ` · ${r.environment}` : ''}</span>
         <time className="text-xs text-muted-foreground" dateTime={r.startedAt}>{dateTime(r.startedAt)}</time>
       </Button>
     ))}</div>

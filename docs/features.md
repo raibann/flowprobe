@@ -15,6 +15,7 @@
 - Colored JSON, with formatting that leaves variables and long numbers as written
 - Checks on status, response time, body and headers
 - Requests that are sent again until their checks pass, for work that finishes later
+- Environments, such as Staging and Production, that switch the values of variables with one click
 - Values saved from a response for later requests
 - Variables for one collection or for all of them, with suggestions while you type, and secrets that are masked in results
 

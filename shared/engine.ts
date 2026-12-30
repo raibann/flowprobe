@@ -17,6 +17,8 @@ export type RunOptions = {
   signal?: AbortSignal
   /** Overrides the flow's starting variables. */
   vars?: Vars
+  /** Name of the environment the variables are for, to show with the result. */
+  environment?: string
   /** Run just this block. */
   only?: string
 }
@@ -123,7 +125,7 @@ const wait = (ms: number, signal: AbortSignal) =>
     signal.addEventListener('abort', stop, { once: true })
   })
 
-export async function runFlow({ doc, send, emit = () => {}, signal = new AbortController().signal, vars: overrides = {}, only }: RunOptions): Promise<RunResult> {
+export async function runFlow({ doc, send, emit = () => {}, signal = new AbortController().signal, vars: overrides = {}, environment, only }: RunOptions): Promise<RunResult> {
   const startedAt = new Date()
   const t0 = performance.now()
   const steps: Step[] = []
@@ -284,7 +286,7 @@ export async function runFlow({ doc, send, emit = () => {}, signal = new AbortCo
   const failed = error || steps.some((s) => s.status === 'fail')
   const result: RunResult = {
     status: signal.aborted ? 'stopped' : failed ? 'failed' : 'passed',
-    error, startedAt: startedAt.toISOString(), durationMs: Math.round(performance.now() - t0), steps, variables: globals,
+    ...(environment && { environment }), error, startedAt: startedAt.toISOString(), durationMs: Math.round(performance.now() - t0), steps, variables: globals,
   }
   return result
 }

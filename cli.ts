@@ -4,11 +4,11 @@ import { extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { openStore } from './server/db.ts'
 import { send } from './server/send.ts'
+import { environmentsIn, requireEnvironment, runVariables } from './shared/environments.ts'
 import { runFlow } from './shared/engine.ts'
 import { exportFlow, importFlow } from './shared/flowfile.ts'
 import { redact } from './shared/redact.ts'
 import { report, type ReportFormat } from './shared/report.ts'
-import { withGlobals } from './shared/template.ts'
 import type { Flow } from './shared/types.ts'
 import { errorMessage } from './shared/util.ts'
 import { validateFlow } from './shared/validate.ts'
@@ -22,6 +22,7 @@ const HELP = `Usage:
 
 Options:
   --var name=value     Set a variable (repeatable). FLOWPROBE_VAR_<name> also works.
+  --env <name>         Use the values of an environment, such as Staging.
   --report <file>      Write a report: .json, .html or .xml (JUnit). Repeatable.
   --db <file>          Use another database file.
 
@@ -35,7 +36,7 @@ async function main(): Promise<number> {
     allowPositionals: true,
     options: {
       var: { type: 'string', multiple: true, default: [] }, report: { type: 'string', multiple: true, default: [] },
-      file: { type: 'string' }, db: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+      file: { type: 'string' }, env: { type: 'string' }, db: { type: 'string' }, help: { type: 'boolean', short: 'h' },
     },
   })
   const [command, name, out] = positionals
@@ -59,7 +60,7 @@ async function main(): Promise<number> {
   if (command === 'export') {
     if (!name || !out) throw new Error('Give a flow and a file to write.')
     const store = openDb()
-    writeFileSync(out, exportFlow(find(store.flows()), store.collections(), store.globals()))
+    writeFileSync(out, exportFlow(find(store.flows()), store.collections(), store.globals(), store.environments()))
     console.log(`Saved ${out}. Secret values were left out.`)
     return 0
   }
@@ -85,7 +86,8 @@ async function main(): Promise<number> {
 
   const store = values.file ? undefined : openDb()
   const flow = store ? find(store.flows()) : importFlow(readFileSync(values.file!, 'utf8'))
-  const doc = { ...flow.doc, variables: withGlobals(flow.doc.variables, store?.globals() ?? []) }
+  const environment = values.env === undefined ? undefined : requireEnvironment(store ? store.environments() : environmentsIn(flow.doc.variables), values.env)
+  const doc = { ...flow.doc, variables: runVariables(flow.doc.variables, store?.globals() ?? [], environment?.id ?? '') }
   // Environment variable names are upper-cased on Windows, so match them loosely.
   for (const v of doc.variables) {
     const hit = Object.keys(vars).find((k) => k !== v.key && k.toLowerCase() === v.key.toLowerCase())
@@ -94,9 +96,9 @@ async function main(): Promise<number> {
 
   const abort = new AbortController()
   process.once('SIGINT', () => abort.abort(new Error('Stopped')))
-  console.log(flow.name)
+  console.log(environment ? `${flow.name} (${environment.name})` : flow.name)
   const result = await runFlow({
-    doc, send, vars, signal: abort.signal,
+    doc, send, vars, environment: environment?.name, signal: abort.signal,
     emit: (e) => {
       if (e.type !== 'step' || e.step.status === 'running') return
       const s = e.step

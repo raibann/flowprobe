@@ -1,4 +1,5 @@
 import { findCycle, OP_LABEL, retryProblem } from './engine.ts'
+import { hasValue } from './environments.ts'
 import { importFlow } from './flowfile.ts'
 import { badLine } from './json.ts'
 import { BUILT_IN, splitName, usedNames } from './template.ts'
@@ -28,7 +29,7 @@ export function validateFlow(text: string, globals: Variable[] = []): Problems {
   }
   // The other checks read these fields, so they need the right shape first.
   const errors = checkShape(doc)
-  return errors.length ? { errors, warnings: [], broken: true } : checkMeaning(doc, new Set(globals.filter((g) => g.value !== '').map((g) => g.key)))
+  return errors.length ? { errors, warnings: [], broken: true } : checkMeaning(doc, new Set(globals.filter(hasValue).map((g) => g.key)))
 }
 
 function checkShape(doc: FlowDoc): string[] {
@@ -99,7 +100,9 @@ function checkShape(doc: FlowDoc): string[] {
     })
   })
   list(doc.edges, 'edges', strings('source', 'target'))
-  list(doc.variables, 'variables', (v, at) => { strings('key', 'value')(v, at); field(v, 'secret', 'boolean', at) })
+  list(doc.variables, 'variables', (v, at) => { strings('key', 'value')(v, at); field(v, 'secret', 'boolean', at)
+    if (v.values !== undefined) child(v, 'values', at, (o, here) => { for (const name of Object.keys(o)) field(o, name, 'string', here) })
+  })
   return errors
 }
 
@@ -142,8 +145,8 @@ function checkMeaning(doc: FlowDoc, globals: Set<string>): Problems {
   const declared = new Map<string, string>()
   for (const v of doc.variables) {
     if (declared.has(v.key)) errors.push(`Variable "${v.key}" is declared twice.`)
-    declared.set(v.key, v.value)
-    if (v.secret && v.value) warnings.push(`Secret variable "${v.key}" has a value in the file. Leave it empty before sharing the file.`)
+    declared.set(v.key, v.value || Object.values(v.values ?? {}).find(Boolean) || '')
+    if (v.secret && hasValue(v)) warnings.push(`Secret variable "${v.key}" has a value in the file. Leave it empty before sharing the file.`)
   }
   const savedAt = new Map<string, number>()
   order.forEach((id, i) => {
@@ -192,7 +195,7 @@ function checkMeaning(doc: FlowDoc, globals: Set<string>): Problems {
       if ((c.op === 'lt' || c.op === 'gt') && (!c.value.trim() || Number.isNaN(Number(c.value)))) errors.push(`${label(n)}: a "${c.op}" check needs a number, not "${c.value}".`)
     }
   }
-  for (const v of doc.variables) for (const name of usedNames({ kind: 'delay', name: '', ms: v.value })) checkName(name, `Variable "${v.key}"`, Infinity)
+  for (const v of doc.variables) for (const name of new Set([v.value, ...Object.values(v.values ?? {})].flatMap((ms) => usedNames({ kind: 'delay', name: '', ms })))) checkName(name, `Variable "${v.key}"`, Infinity)
   if (needValue.size) warnings.push(`Set a value before running: ${[...needValue].join(', ')}.`)
   if (fromGlobals.size) warnings.push(`Uses global variables of this computer: ${[...fromGlobals].join(', ')}. Anyone else who opens the file must set them.`)
   return { errors, warnings }
