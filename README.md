@@ -59,6 +59,7 @@ The buttons at the bottom left choose what dragging the empty canvas does. **Han
 - Branches run from top to bottom: one finishes before the next starts, so later branches can use values saved by earlier ones. To start them all at once, choose **Parallel** with the branches button at the top right. The button appears once a port connects to two or more blocks.
 - A request follows **Success** when every check passes, otherwise **Fail**. Without a status check, any status of 400 or above fails.
 - Requests from an OpenAPI or Swagger spec also check that each response matches its schema in the spec. You can turn this off for each block under **Checks**. For a collection you imported earlier, sync it once to get the schemas.
+- Cookies that a response sets are sent with later requests in the same run, as in a browser. You can turn this off for each block under **Request**.
 - To wait for work that finishes later, set **Number of tries** under **Checks**. The request is sent again until every check passes.
 - JSON bodies and responses are shown in color. **Format JSON** indents a body and keeps variables and long numbers exactly as written. A mistake is shown with its line number.
 - Any failed block marks the run as failed, even if its Fail port is connected. To test for an expected error, add a status check such as "equals 401".

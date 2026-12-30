@@ -6,6 +6,7 @@ import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
 import type { Body, Check, NodeData, Op, RequestData, RequestSpec, Responses, Save, Step } from '../shared/types.ts'
+import type { CookieChange } from '../shared/cookies.ts'
 import { checkedStatuses, responseFor } from '../shared/contract.ts'
 import { MAX_TRIES, MAX_WAIT } from '../shared/engine.ts'
 import { badLine, formatJson } from '../shared/json.ts'
@@ -20,7 +21,8 @@ const OPS: [Op, Key][] = [['eq', 'equals'], ['neq', 'does not equal'], ['contain
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => [m, m] as const)
 const BODIES: [Body['mode'], Key | 'JSON'][] = [['none', 'None'], ['json', 'JSON'], ['form', 'Form with files'], ['urlencoded', 'URL-encoded form'], ['text', 'Plain text']]
 const CHECKS: [Check['source'], Key][] = [['status', 'Status code'], ['body', 'Response field'], ['header', 'Response header'], ['time', 'Response time (ms)']]
-const SAVES: [Save['source'], Key][] = [['body', 'from response field'], ['header', 'from response header'], ['status', 'from status code']]
+const SAVES: [Save['source'], Key][] = [['body', 'from response field'], ['header', 'from response header'], ['cookie', 'from cookie'], ['status', 'from status code']]
+const COOKIE_PROBLEM: Record<NonNullable<CookieChange['problem']>, Key> = { removed: 'removed by the server', secure: 'not kept: it needs https', domain: 'not kept: it is for another host' }
 const unary = (op: Op) => op === 'exists' || op === 'missing'
 const pane = 'flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3'
 
@@ -113,6 +115,11 @@ function RequestEditor({ id, data, running }: { id: string; data: RequestData; r
         {r.body.mode === 'text' && <CodeArea value={r.body.text} aria-label={t('Body')} onChange={(text) => body({ text })} />}
         {(r.body.mode === 'form' || r.body.mode === 'urlencoded') && <KVEditor rows={r.body.fields} noun="field" files={r.body.mode === 'form'} onChange={(fields) => body({ fields })} />}
         <Labeled label={t('Timeout (ms)')}>{(f) => <Input id={f} type="number" min={1} value={data.timeoutMs} onChange={(e) => patch<RequestData>(id, { timeoutMs: Math.max(1, Math.round(Number(e.target.value)) || 1) })} />}</Labeled>
+        <Heading>{t('Cookies')}</Heading>
+        <label className="flex items-start gap-2 text-sm">
+          <Checkbox className="mt-0.5" checked={!data.skipCookies} onCheckedChange={(on) => patch<RequestData>(id, { skipCookies: on === true ? undefined : true })} />
+          <span>{t('Send and keep cookies')}<small className="block text-xs text-muted-foreground">{t('Sends cookies that earlier responses set, as a browser does. Turn it off to test a request without a login.')}</small></span>
+        </label>
       </TabsContent>
       <TabsContent value="checks" className={cn(pane, 'border-t')}><Checks list={data.checks} onChange={(checks) => patch<RequestData>(id, { checks })} />{(op?.responses || fromSpec) && <SpecCheck responses={op.responses} skip={Boolean(data.skipSpec)} onChange={(skipSpec) => patch<RequestData>(id, { skipSpec })} />}<Retry value={data.retry} onChange={(retry) => patch<RequestData>(id, { retry })} /></TabsContent>
       <TabsContent value="saves" className={cn(pane, 'border-t')}><Saves list={data.saves} onChange={(saves) => patch<RequestData>(id, { saves })} /></TabsContent>
@@ -206,7 +213,7 @@ function Saves({ list, onChange }: { list: Save[]; onChange: (l: Save[]) => void
       <Rule key={s.id} label={t('Remove saved variable')} onRemove={() => onChange(list.filter((_, j) => j !== i))}>
         <Input className={cn(mono, 'text-variable')} value={s.variable} aria-label={t('Variable name')} placeholder="accessToken" onChange={(e) => edit(i, { variable: e.target.value.trim() })} />
         <Choice label={t('Take from')} value={s.source} options={translated(SAVES)} onChange={(source) => edit(i, { source })} />
-        {s.source !== 'status' && <Input className={mono} value={s.path} aria-label={t('Path')} placeholder={s.source === 'body' ? 'data.accessToken' : 'location'} onChange={(e) => edit(i, { path: e.target.value })} />}
+        {s.source !== 'status' && <Input className={mono} value={s.path} aria-label={s.source === 'cookie' ? t('Cookie name') : t('Path')} placeholder={s.source === 'body' ? 'data.accessToken' : s.source === 'cookie' ? 'XSRF-TOKEN' : 'location'} onChange={(e) => edit(i, { path: e.target.value })} />}
       </Rule>
     ))}
     <AddButton onClick={() => onChange([...list, { id: uid(), variable: '', source: 'body', path: '' }])}>{t('Save a value')}</AddButton>
@@ -256,6 +263,7 @@ function Response({ steps, from, responses }: { steps: Step[]; from?: string; re
     ))}</ul>}
     {response && responses && responseFor(responses, response.status)?.schema === undefined && <Note>{t('The API spec does not describe a body for status %n, so it was not checked.', { n: response.status })}</Note>}
     {step.saved && Object.keys(step.saved).length > 0 && <><Heading>{t('Saved')}</Heading><Code>{Object.entries(step.saved).map(([k, v]) => <div key={k}><span className="text-variable">{k}</span> = {typeof v === 'string' ? v : JSON.stringify(v)}</div>)}</Code></>}
+    {step.cookies && step.cookies.length > 0 && <><Heading>{t('Cookies')}</Heading><Code>{step.cookies.map((c, i) => <div key={i}><span className="text-variable">{c.name}</span>{c.problem ? <span className={c.problem === 'removed' ? 'text-muted-foreground' : 'text-destructive'}> ({t(COOKIE_PROBLEM[c.problem])})</span> : ` = ${c.value}`}</div>)}</Code></>}
     {response && <>
       <Heading>{t('Body')}</Heading>
       {response.base64

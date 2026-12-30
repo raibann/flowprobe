@@ -84,12 +84,13 @@ function checkShape(doc: FlowDoc): string[] {
           strings('path', 'value')(c, check)
         })
         list(d.saves, `${here}.saves`, (s, save) => {
-          oneOf(s, 'source', ['body', 'header', 'status'], save)
+          oneOf(s, 'source', ['body', 'header', 'status', 'cookie'], save)
           strings('variable', 'path')(s, save)
         })
         field(d, 'timeoutMs', 'number', here)
         if (d.retry !== undefined) child(d, 'retry', here, (r, retry) => { field(r, 'tries', 'number', retry); field(r, 'waitMs', 'number', retry) })
         if (d.skipSpec !== undefined) field(d, 'skipSpec', 'boolean', here)
+        if (d.skipCookies !== undefined) field(d, 'skipCookies', 'boolean', here)
         if (d.responses !== undefined) child(d, 'responses', here, (r, responses) => { for (const status of Object.keys(r)) child(r, status, responses, () => {}) })
         if (d.folder !== undefined) field(d, 'folder', 'string', here)
       } else if (d.kind === 'condition') {
@@ -190,6 +191,7 @@ function checkMeaning(doc: FlowDoc, globals: Set<string>): Problems {
     if (!(data.timeoutMs > 0)) errors.push(`${label(n)}: timeoutMs must be more than 0.`)
     const retry = data.retry && retryProblem(data.retry)
     if (retry) errors.push(`${label(n)}: ${retry}`)
+    if (data.saves.some((s) => s.source === 'cookie' && !s.path.trim())) errors.push(`${label(n)}: a value saved from a cookie needs its name in "path".`)
     const line = body.mode === 'json' ? badLine(body.text) : 0
     if (line) warnings.push(`${label(n)}: the JSON body has a mistake on line ${line}.`)
     for (const c of data.checks) {

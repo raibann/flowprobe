@@ -109,14 +109,15 @@ A failed request marks the whole run as failed, even when its `fail` port is con
 - `json` text is a string that holds JSON. Put quotes around a variable for text (`"{{name}}"`), and none to keep a number, list or object as it is (`{{quantity}}`).
 - Files for uploads are chosen in the app. Add the form field with an empty value, and tell the user.
 
+- Cookies are kept between requests on their own, so do not save a session cookie or write a `Cookie` header. Add `"skipCookies": true` to the `data` of a block that must be sent without the login, such as one that expects `401`.
 - For work that finishes later, add `"retry": { "tries": 10, "waitMs": 1000 }` and a check for the final result. The request is sent again until every check passes. `tries` is 1 to 100 and counts the first one. Each try sends the whole request, so be careful with one that creates something.
 
 ## Checks and saved values
 
 - A check has a `source` (`status`, `time` in ms, `body` or `header`), a `path`, an `op` and a `value`. `value` is always text.
 - `op` is `eq`, `neq`, `contains`, `exists`, `missing`, `lt`, `gt` or `matches` (a regular expression).
-- A save has a `variable`, a `source` (`body`, `header` or `status`) and a `path`. If the response has no such field, the request fails.
-- In `body`, a path looks like `data.items[0].id`, and an empty path is the whole body. In `header`, it is the header name. Otherwise leave it empty.
+- A save has a `variable`, a `source` (`body`, `header`, `status` or `cookie`) and a `path`. If there is no such value, the request fails.
+- In `body`, a path looks like `data.items[0].id`, and an empty path is the whole body. In `header`, it is the header name, and in `cookie` the cookie name, such as `XSRF-TOKEN` for a CSRF header. Otherwise leave it empty.
 - Add a status check to every request. Without one, any status below 400 passes.
 - Once a request is linked to an imported spec, its responses are also checked against the spec. To turn that off for one that breaks the spec on purpose, add `"skipSpec": true` to its `data`.
 - Take paths from the response schema in the spec. Do not guess.

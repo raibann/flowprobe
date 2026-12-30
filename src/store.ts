@@ -389,13 +389,14 @@ export async function run(only?: string) {
   update(id, (s) => ({ running: controller, viewing: null, runId: only ? s.runId : null, steps: only ? s.steps.filter((x) => x.nodeId !== only) : [], summary: only ? s.summary : null }))
   try {
     await Promise.all([flush(id), flushGlobals()])
-    // A single block can reuse values saved by the last live run, such as an access token. One from another environment must not be sent there.
+    // A single block can reuse values and cookies from the last live run, such as an access token. One from another environment must not be sent there.
     const { environment } = before
     const name = before.environments.find((e) => e.id === environment)?.name
-    const vars = only && !before.viewing && before.summary?.environment === name ? before.summary?.variables : undefined
+    const from = only && !before.viewing && before.summary?.environment === name ? before.summary : undefined
+    const vars = from?.variables
     const start = new Set(runVariables(before.variables, before.globals, environment).map((v) => v.key))
     const carried = vars && Object.fromEntries(Object.entries(vars).filter(([k]) => !start.has(k)))
-    await api.execute(id, { only, vars: carried, environment }, controller.signal, (e) => {
+    await api.execute(id, { only, vars: carried, cookies: from?.cookies, environment }, controller.signal, (e) => {
       if (e.type === 'step') {
         update(id, (s) => {
           const i = s.steps.findIndex((x) => x.id === e.step.id)

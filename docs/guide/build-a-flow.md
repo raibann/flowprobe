@@ -70,6 +70,19 @@ A difference makes the request fail, so it follows **Fail** and saves no values.
 
 A collection you imported with an older version has no response schemas yet. Choose **Sync with source** in its **⋯** menu to get them. The preview lists them before anything changes.
 
+### Log in with cookies
+
+Cookies work without any setup. When a response sets one, later requests in the same run send it back, so a login block is enough. As in a browser, a cookie only goes to the host and path it is for, until it expires, and one marked `Secure` needs https, except on `localhost`. Cookies set on a redirect count too.
+
+The **Response** tab lists the cookies that a response set, removed, or tried to set but could not. **Sent request** shows the ones that were sent.
+
+- Every run starts without cookies. **Send** uses those from the last run, unless you switched the environment.
+- To test a request without the login, clear **Send and keep cookies** under **Request**. The block then sends no cookies from other blocks and keeps none for them.
+- A `Cookie` header you write yourself wins over a kept cookie with the same name.
+- Logging in again as another user replaces the first session, if both use the same cookie. Branches that run in parallel share their cookies.
+
+Some APIs also want a CSRF token from a cookie in a header. Under **Save**, choose **from cookie**, enter its name, such as `XSRF-TOKEN`, and use the variable in the header. The value is URL-decoded, as web pages do.
+
 ### Wait for work that finishes later
 
 Some APIs answer at once and finish the work later, such as a payment or an export. Under **Checks**, add a check for the result you wait for, such as `data.status` equals `done`, and set **Number of tries** to more than 1. The request is sent again, after the wait you choose, until every check passes. If the last try fails too, the block follows **Fail**.

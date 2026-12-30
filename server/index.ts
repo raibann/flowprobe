@@ -1,6 +1,7 @@
 import { createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize, sep } from 'node:path'
+import type { Cookie } from '../shared/cookies.ts'
 import { environmentProblem, runVariables } from '../shared/environments.ts'
 import { runFlow } from '../shared/engine.ts'
 import { exportFlow, importFlow, replaceFlow, unpackFlow } from '../shared/flowfile.ts'
@@ -162,7 +163,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     // Takes the file itself, so an agent in another project can check its work.
     case 'POST flow-validate': return reply(validateFlow((await readBody(req)).toString(), store.globals()))
     case 'POST flows/:id/run': {
-      const { only, vars, environment: envId = '' } = (await body()) as { only?: string; vars?: Record<string, unknown>; environment?: string }
+      const { only, vars, cookies, environment: envId = '' } = (await body()) as { only?: string; vars?: Record<string, unknown>; cookies?: Cookie[]; environment?: string }
       const flow = need(store.flow(id))
       const environment = store.environments().find((e) => e.id === envId)
       // Falling back to the default values here could send requests to the wrong server.
@@ -172,7 +173,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       res.on('close', () => abort.abort(new Error('Stopped')))
       res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' })
       const write = (e: RunEvent) => { if (!res.destroyed) res.write(`${JSON.stringify(e)}\n`) }
-      const result = await runFlow({ doc, send, emit: write, signal: abort.signal, only, vars, environment: environment?.name })
+      const result = await runFlow({ doc, send, emit: write, signal: abort.signal, only, vars, cookies, environment: environment?.name })
       // The flow may have been deleted while it was running.
       let runId: string | undefined
       if (store.flow(id)) {

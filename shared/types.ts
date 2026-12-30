@@ -1,3 +1,5 @@
+import type { Cookie, CookieChange, CookieJar } from './cookies.ts'
+
 export type KV = { id: string; key: string; value: string; enabled: boolean }
 export type FormField = KV & { file?: { name: string; type: string; base64: string } }
 export type BodyMode = 'none' | 'json' | 'text' | 'urlencoded' | 'form'
@@ -7,7 +9,7 @@ export type RequestSpec = { method: string; url: string; query: KV[]; headers: K
 export type CheckSource = 'status' | 'time' | 'body' | 'header'
 export type Op = 'eq' | 'neq' | 'contains' | 'exists' | 'missing' | 'lt' | 'gt' | 'matches'
 export type Check = { id: string; source: CheckSource; path: string; op: Op; value: string }
-export type Save = { id: string; variable: string; source: 'body' | 'header' | 'status'; path: string }
+export type Save = { id: string; variable: string; source: 'body' | 'header' | 'status' | 'cookie'; path: string }
 
 /** A JSON Schema, reduced to what contract.ts checks. */
 export type Schema = boolean | Record<string, any>
@@ -36,6 +38,8 @@ export type RequestData = {
   missing?: boolean
   /** Does not compare responses with the API spec. */
   skipSpec?: boolean
+  /** Sends no cookies from earlier responses, and keeps none for later requests. */
+  skipCookies?: boolean
   /** Only in flow files and during a run: what the spec says about the responses. */
   responses?: Responses
 }
@@ -79,6 +83,8 @@ export type Step = {
   response?: ResponseData
   checks?: CheckResult[]
   saved?: Record<string, unknown>
+  /** What the response, and any redirect before it, did to the cookies of the run. */
+  cookies?: CookieChange[]
   detail?: string
   error?: string
 }
@@ -94,6 +100,8 @@ export type RunResult = {
   durationMs: number
   steps: Step[]
   variables: Record<string, unknown>
+  /** The cookies at the end, for a single block that is sent next. Never stored. */
+  cookies?: Cookie[]
 }
 export type RunEvent = { type: 'step'; step: Step } | { type: 'end'; result: RunResult; runId?: string }
 
@@ -104,7 +112,8 @@ export type PreparedRequest = {
   body?: { type: 'text'; text: string } | { type: 'form'; fields: { key: string; value: string; file?: FormField['file'] }[] }
   timeoutMs: number
 }
-export type Sender = (req: PreparedRequest, signal: AbortSignal) => Promise<ResponseData>
+/** Adds the cookies in `jar` to the request, and keeps those that come back, also from redirects. */
+export type Sender = (req: PreparedRequest, signal: AbortSignal, jar?: CookieJar, onCookies?: (changes: CookieChange[]) => void) => Promise<ResponseData>
 
 /** The flags mark changes made in the sidebar, which a sync must keep. `own` is a copy that no spec contains. */
 export type ImportedOp = { opKey: string; name: string; folder: string; request: RequestSpec; responses?: Responses; renamed?: boolean; moved?: boolean; own?: boolean }

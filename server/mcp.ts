@@ -21,6 +21,8 @@ const INSTRUCTIONS = `Flowprobe tests HTTP APIs with flows: requests that run in
 To write a flow: call get_flow_format, write the flow, call validate_flow until there are no errors, then create_flow.
 run_flow sends real requests, which can create, change or delete data. Run a flow only when the user asked for it.`
 
+const COOKIE_PROBLEM = { removed: 'removed by the server', secure: 'refused, because it needs https', domain: 'refused, because it is for another host' }
+
 const text = (value: unknown, isError = false) => ({ content: [{ type: 'text' as const, text: typeof value === 'string' ? value : JSON.stringify(value, null, 2) }], isError })
 
 const flowName = z.string().describe('The name or id of the flow, from list_flows')
@@ -51,6 +53,7 @@ const summary = (runId: string, flow: string, r: RunResult) => ({
     name: s.name, iteration: s.iteration, status: s.status, durationMs: s.durationMs, detail: s.detail, error: s.error,
     failedChecks: s.checks?.filter((c) => !c.ok).map((c) => `${c.label} (got ${c.actual})`),
     saved: s.saved && Object.keys(s.saved),
+    cookies: s.cookies?.map((c) => (c.problem ? { name: c.name, problem: COOKIE_PROBLEM[c.problem] } : { name: c.name })),
     request: s.request && { method: s.request.method, url: s.request.url, body: cut(s.request.body) },
     response: s.response && { status: s.response.status, body: s.response.base64 ? `(binary, ${s.response.size} bytes)` : cut(s.response.body) },
   })),

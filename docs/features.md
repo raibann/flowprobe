@@ -18,6 +18,7 @@
 - Requests that are sent again until their checks pass, for work that finishes later
 - Environments, such as Staging and Production, that switch the values of variables with one click
 - Values saved from a response for later requests
+- Cookies kept between requests, for APIs that log in with a session
 - Variables for one collection or for all of them, with suggestions while you type, and secrets that are masked in results
 
 ## Import

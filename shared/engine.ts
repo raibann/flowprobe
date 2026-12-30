@@ -1,4 +1,5 @@
 import { checkContract } from './contract.ts'
+import { CookieJar, type Cookie } from './cookies.ts'
 import type { Check, CheckResult, FlowDoc, FlowNode, Op, PreparedRequest, RequestData, ResponseData, RunEvent, RunResult, Sender, Step } from './types.ts'
 import { evaluate, render, renderJson, type Vars } from './template.ts'
 import { display, errorMessage, getPath, uid } from './util.ts'
@@ -18,6 +19,8 @@ export type RunOptions = {
   signal?: AbortSignal
   /** Overrides the flow's starting variables. */
   vars?: Vars
+  /** Cookies to start with. */
+  cookies?: Cookie[]
   /** Name of the environment the variables are for, to show with the result. */
   environment?: string
   /** Run just this block. */
@@ -126,13 +129,14 @@ const wait = (ms: number, signal: AbortSignal) =>
     signal.addEventListener('abort', stop, { once: true })
   })
 
-export async function runFlow({ doc, send, emit = () => {}, signal = new AbortController().signal, vars: overrides = {}, environment, only }: RunOptions): Promise<RunResult> {
+export async function runFlow({ doc, send, emit = () => {}, signal = new AbortController().signal, vars: overrides = {}, cookies, environment, only }: RunOptions): Promise<RunResult> {
   const startedAt = new Date()
   const t0 = performance.now()
   const steps: Step[] = []
   const nodes = new Map(doc.nodes.map((n) => [n.id, n]))
   const globals: Vars = Object.fromEntries(doc.variables.filter((v) => v.key && v.value !== '').map((v) => [v.key, v.value]))
   Object.assign(globals, overrides)
+  const session = new CookieJar(cookies)
 
   type Scope = { locals: Vars; seen: Set<string>; iteration?: string }
   const varsFor = (s: Scope): Vars => ({ ...globals, ...s.locals })
@@ -220,13 +224,15 @@ export async function runFlow({ doc, send, emit = () => {}, signal = new AbortCo
       method: req.method, url: req.url, headers: req.headers,
       body: req.body?.type === 'text' ? req.body.text : req.body?.fields.map((f) => `${f.key}: ${f.file ? `[file ${f.file.name}]` : f.value}`).join('\n'),
     }
+    // A block outside the session still needs cookies of its own, for a redirect that sets one and expects it back.
+    const jar = data.skipCookies ? new CookieJar() : session
     for (let n = 1; ; n++) {
       if (tries > 1) step.detail = `Try ${n} of ${tries}`
       if (n > 1) {
-        step.response = step.checks = step.saved = step.error = undefined
+        step.response = step.checks = step.saved = step.cookies = step.error = undefined
         emit({ type: 'step', step: { ...step } })
       }
-      await tryRequest(data, req, step, vars)
+      await tryRequest(data, req, step, vars, jar)
       const failed = Boolean(step.error) || step.checks?.some((c) => !c.ok)
       if (!failed || n >= tries) {
         if (tries > 1) step.detail = failed ? `Failed after ${n} tries` : `Passed on try ${n} of ${tries}`
@@ -237,11 +243,12 @@ export async function runFlow({ doc, send, emit = () => {}, signal = new AbortCo
     }
   }
 
-  async function tryRequest(data: RequestData, req: PreparedRequest, step: Step, vars: Vars) {
+  async function tryRequest(data: RequestData, req: PreparedRequest, step: Step, vars: Vars, jar: CookieJar) {
+    step.request!.headers = jar.apply(req.headers, req.url)
     const sent = performance.now()
     let res: ResponseData
     try {
-      res = await send(req, signal)
+      res = await send(req, signal, jar, (changes) => { if (!data.skipCookies) step.cookies = [...(step.cookies ?? []), ...changes] })
     } catch (e) {
       if (signal.aborted) throw e
       step.error = errorMessage(e)
@@ -260,9 +267,9 @@ export async function runFlow({ doc, send, emit = () => {}, signal = new AbortCo
     step.saved = {}
     for (const s of data.saves) {
       if (!s.variable) continue
-      const value = s.source === 'status' ? res.status : s.source === 'header' ? header(res, s.path) : s.path.trim() ? getPath(json, s.path) : (json ?? res.body)
+      const value = s.source === 'status' ? res.status : s.source === 'cookie' ? jar.value(s.path.trim(), req.url) : s.source === 'header' ? header(res, s.path) : s.path.trim() ? getPath(json, s.path) : (json ?? res.body)
       if (value === undefined) {
-        step.error = `Could not save "${s.variable}": the response has no ${s.source === 'header' ? 'header' : 'field'} "${s.path}".`
+        step.error = `Could not save "${s.variable}": ${s.source === 'cookie' ? 'there is no cookie' : `the response has no ${s.source === 'header' ? 'header' : 'field'}`} "${s.path}".`
         return
       }
       globals[s.variable] = value
@@ -288,7 +295,7 @@ export async function runFlow({ doc, send, emit = () => {}, signal = new AbortCo
   const failed = error || steps.some((s) => s.status === 'fail')
   const result: RunResult = {
     status: signal.aborted ? 'stopped' : failed ? 'failed' : 'passed',
-    ...(environment && { environment }), error, startedAt: startedAt.toISOString(), durationMs: Math.round(performance.now() - t0), steps, variables: globals,
+    ...(environment && { environment }), error, startedAt: startedAt.toISOString(), durationMs: Math.round(performance.now() - t0), steps, variables: globals, cookies: session.all(),
   }
   return result
 }
