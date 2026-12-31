@@ -2,7 +2,11 @@
 
 What changed in each version of Flowprobe, newest first.
 
-## Unreleased
+## 0.4.0 (2026-12-31)
+
+### Before you update
+
+- This version adds a column to the database when it starts. Your flows and earlier runs stay as they are.
 
 ### Added
 
