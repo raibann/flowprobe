@@ -11,7 +11,7 @@ What changed in each version of Flowprobe, newest first.
 ### Added
 
 - A **Flow** block runs another flow, so steps such as a login are built only once. It passes values in, keeps the ones you choose, and shares cookies. The inner steps appear in the results, the history and reports, and exported files include the flows they run.
-- Downloads for Windows, Mac and Linux with Node included, so there is nothing to install.
+- A zip with the finished app, for Windows, Mac and Linux. With Node 24, `npm start` is all it needs.
 
 ## 0.4.0 (2026-12-31)
 

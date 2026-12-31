@@ -1,4 +1,4 @@
-/* What the start file of a download runs: starts the server, then opens the app in the browser. */
+/* What "npm start" runs in the download: starts the server, then opens the app in the browser. */
 import { spawn } from 'node:child_process'
 
 const url = `http://localhost:${process.env.PORT || 4455}`
@@ -25,6 +25,6 @@ if (await running()) {
 } else {
   await import('../server/index.ts')
   for (let i = 0; i < 50 && !(await running()); i++) await new Promise((done) => setTimeout(done, 100))
-  console.log('Keep this window open while you use Flowprobe. Close it to stop.')
+  console.log('Keep this window open while you use Flowprobe. Press Ctrl+C to stop it.')
 }
 openBrowser()
