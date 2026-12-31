@@ -13,6 +13,11 @@ const tickets = new Map<string, { id: string; code: string; eventId: string; nam
 
 const str = { type: 'string' }
 const json = (properties: object, required?: string[]) => ({ required: true, content: { 'application/json': { schema: { type: 'object', properties, required } } } })
+const answer = (schema: object) => ({ description: 'OK', content: { 'application/json': { schema } } })
+const obj = (properties: object, required = Object.keys(properties)) => ({ type: 'object', properties, required })
+/** Most answers of this API are inside `data`. */
+const data = (schema: object, status = 200) => ({ responses: { [status]: answer(obj({ data: schema })), default: { $ref: '#/components/responses/Error' } } })
+const ref = (name: string) => ({ $ref: `#/components/schemas/${name}` })
 const op = (operationId: string, summary: string, tag: string, extra: object = {}) => ({ operationId, summary, tags: [tag], responses: { 200: { description: 'OK' } }, ...extra })
 const path = (name: string) => ({ name, in: 'path', required: true, schema: str })
 const open = { security: [] }
@@ -22,29 +27,37 @@ export function demoSpec(origin: string, v2: boolean) {
   const eventBody = { title: { ...str, example: 'Team meeting' }, startsAt: { ...str, format: 'date-time' }, fileKeyId: { ...str, example: '' }, ...(v2 ? { location: { ...str, example: 'Room 4' } } : {}) }
   return {
     openapi: '3.0.3', info: { title: 'Demo Event API', version: v2 ? '2.0.0' : '1.0.0' }, servers: [{ url: `${origin}/demo` }],
-    components: { securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } } }, security: [{ bearer: [] }],
+    components: {
+      securitySchemes: { bearer: { type: 'http', scheme: 'bearer' } },
+      responses: { Error: { ...answer(obj({ error: str })), description: 'Error' } },
+      schemas: {
+        Tokens: obj({ accessToken: str, refreshToken: str }),
+        Event: obj({ id: str, ...eventBody }, ['id', 'title']),
+        Ticket: obj({ id: str, code: str, eventId: str, name: str, scanned: { type: 'boolean' } }),
+      },
+    }, security: [{ bearer: [] }],
     paths: {
-      '/health': { get: op('health', 'Check API and database health', 'System', open) },
-      '/auth/login': { post: op('login', 'User login', 'Auth', { ...open, requestBody: json({ email: { ...str, example: '{{adminEmail}}' }, password: { ...str, example: '{{adminPassword}}' } }) }) },
-      '/auth/refresh': { post: op('refresh', 'Exchange a refresh token for a new token pair', 'Auth', { ...open, requestBody: json({ refreshToken: { ...str, example: '{{refreshToken}}' } }) }) },
-      '/files': { post: op('upload', 'Upload a file', 'Files', { requestBody: { content: { 'multipart/form-data': { schema: { type: 'object', properties: { file: { ...str, format: 'binary' } } } } } } }) },
+      '/health': { get: op('health', 'Check API and database health', 'System', { ...open, responses: { 200: answer(obj({ status: str, database: str })) } }) },
+      '/auth/login': { post: op('login', 'User login', 'Auth', { ...open, ...data(ref('Tokens')), requestBody: json({ email: { ...str, example: '{{adminEmail}}' }, password: { ...str, example: '{{adminPassword}}' } }) }) },
+      '/auth/refresh': { post: op('refresh', 'Exchange a refresh token for a new token pair', 'Auth', { ...open, ...data(ref('Tokens')), requestBody: json({ refreshToken: { ...str, example: '{{refreshToken}}' } }) }) },
+      '/files': { post: op('upload', 'Upload a file', 'Files', { ...data(obj({ fileKeyId: str }), 201), requestBody: { content: { 'multipart/form-data': { schema: { type: 'object', properties: { file: { ...str, format: 'binary' } } } } } } }) },
       ...(v2 ? {} : { '/files/{fileKeyId}/preview': { get: op('preview', 'Preview a file', 'Files', { ...open, parameters: [path('fileKeyId')] }) } }),
       '/events': {
-        get: op('listEvents', 'List all events', 'Events', v2 ? { parameters: [{ name: 'status', in: 'query', schema: { ...str, default: 'upcoming' } }] } : {}),
-        post: op('createEvent', 'Create a new event', 'Events', { requestBody: json(eventBody) }),
+        get: op('listEvents', 'List all events', 'Events', { ...data({ type: 'array', items: ref('Event') }), ...(v2 ? { parameters: [{ name: 'status', in: 'query', schema: { ...str, default: 'upcoming' } }] } : {}) }),
+        post: op('createEvent', 'Create a new event', 'Events', { ...data(ref('Event'), 201), requestBody: json(eventBody) }),
       },
       '/events/{eventId}': {
         parameters: [path('eventId')],
-        get: op('getEvent', 'Get event by ID', 'Events'),
-        put: op('updateEvent', 'Update event', 'Events', { requestBody: json(eventBody) }),
-        ...(v2 ? { delete: op('deleteEvent', 'Delete event', 'Events') } : {}),
+        get: op('getEvent', 'Get event by ID', 'Events', data(ref('Event'))),
+        put: op('updateEvent', 'Update event', 'Events', { ...data(ref('Event')), requestBody: json(eventBody) }),
+        ...(v2 ? { delete: op('deleteEvent', 'Delete event', 'Events', data(obj({ deleted: { type: 'boolean' } }))) } : {}),
       },
-      '/events/{eventId}/participants': { get: op('participants', 'Get participants by event ID', 'Events', { parameters: [path('eventId')] }) },
-      '/events/{eventId}/share': { post: op('share', 'Create a new share link for an event', 'Sharing', { parameters: [path('eventId')] }) },
-      '/share/{shareToken}': { get: op('getShare', 'Get event by share link (public)', 'Sharing', { ...open, parameters: [path('shareToken')] }) },
-      '/share/{shareToken}/register': { post: op('register', 'Public register participant', 'Sharing', { ...open, parameters: [path('shareToken')], requestBody: json({ name: { ...str, example: 'Sam Lee' }, email: { ...str, format: 'email' } }) }) },
-      '/tickets/{ticketId}': { get: op('ticket', 'Get QR code by ID', 'Tickets', { ...open, parameters: [path('ticketId')] }) },
-      '/tickets/scan': { post: op('scan', 'Scan a QR code', 'Tickets', { requestBody: json({ code: { ...str, example: '{{ticketCode}}' } }) }) },
+      '/events/{eventId}/participants': { get: op('participants', 'Get participants by event ID', 'Events', { ...data({ type: 'array', items: ref('Ticket') }), parameters: [path('eventId')] }) },
+      '/events/{eventId}/share': { post: op('share', 'Create a new share link for an event', 'Sharing', { ...data(obj({ shareToken: str }), 201), parameters: [path('eventId')] }) },
+      '/share/{shareToken}': { get: op('getShare', 'Get event by share link (public)', 'Sharing', { ...open, ...data(ref('Event')), parameters: [path('shareToken')] }) },
+      '/share/{shareToken}/register': { post: op('register', 'Public register participant', 'Sharing', { ...open, ...data(obj({ ticketId: str }), 201), parameters: [path('shareToken')], requestBody: json({ name: { ...str, example: 'Sam Lee' }, email: { ...str, format: 'email' } }) }) },
+      '/tickets/{ticketId}': { get: op('ticket', 'Get QR code by ID', 'Tickets', { ...open, ...data(ref('Ticket')), parameters: [path('ticketId')] }) },
+      '/tickets/scan': { post: op('scan', 'Scan a QR code', 'Tickets', { ...data(ref('Ticket')), requestBody: json({ code: { ...str, example: '{{ticketCode}}' } }) }) },
     },
   }
 }

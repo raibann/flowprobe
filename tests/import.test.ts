@@ -51,8 +51,8 @@ describe('sync', () => {
     const p = previewSync({ ...v1, id: 'c1', sourceUrl: null, updatedAt: '' }, v2, [flow])
     expect(p.added.map((x) => x.opKey)).toEqual(['deleteEvent'])
     expect(p.removed).toMatchObject([{ opKey: 'preview', usedIn: [flow.name] }])
-    expect(p.changed.map((x) => x.opKey).sort()).toEqual(['createEvent', 'listEvents', 'updateEvent'])
-    expect(p.changed.find((x) => x.opKey === 'createEvent')?.changes).toEqual(['Body field "location" added'])
+    expect(p.changed.map((x) => x.opKey).sort()).toEqual(['createEvent', 'getEvent', 'getShare', 'listEvents', 'updateEvent'])
+    expect(p.changed.find((x) => x.opKey === 'createEvent')?.changes).toEqual(['Body field "location" added', 'Response schema for 201 changed'])
   })
   it('keeps edits, checks, saved variables and connections', () => {
     const next = syncFlow(flow, 'c1', v2)!

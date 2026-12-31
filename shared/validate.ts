@@ -1,4 +1,5 @@
-import { findCycle, OP_LABEL } from './engine.ts'
+import { findCycle, OP_LABEL, retryProblem } from './engine.ts'
+import { hasValue } from './environments.ts'
 import { importFlow } from './flowfile.ts'
 import { badLine } from './json.ts'
 import { BUILT_IN, splitName, usedNames } from './template.ts'
@@ -28,7 +29,7 @@ export function validateFlow(text: string, globals: Variable[] = []): Problems {
   }
   // The other checks read these fields, so they need the right shape first.
   const errors = checkShape(doc)
-  return errors.length ? { errors, warnings: [], broken: true } : checkMeaning(doc, new Set(globals.filter((g) => g.value !== '').map((g) => g.key)))
+  return errors.length ? { errors, warnings: [], broken: true } : checkMeaning(doc, new Set(globals.filter(hasValue).map((g) => g.key)))
 }
 
 function checkShape(doc: FlowDoc): string[] {
@@ -83,10 +84,14 @@ function checkShape(doc: FlowDoc): string[] {
           strings('path', 'value')(c, check)
         })
         list(d.saves, `${here}.saves`, (s, save) => {
-          oneOf(s, 'source', ['body', 'header', 'status'], save)
+          oneOf(s, 'source', ['body', 'header', 'status', 'cookie'], save)
           strings('variable', 'path')(s, save)
         })
         field(d, 'timeoutMs', 'number', here)
+        if (d.retry !== undefined) child(d, 'retry', here, (r, retry) => { field(r, 'tries', 'number', retry); field(r, 'waitMs', 'number', retry) })
+        if (d.skipSpec !== undefined) field(d, 'skipSpec', 'boolean', here)
+        if (d.skipCookies !== undefined) field(d, 'skipCookies', 'boolean', here)
+        if (d.responses !== undefined) child(d, 'responses', here, (r, responses) => { for (const status of Object.keys(r)) child(r, status, responses, () => {}) })
         if (d.folder !== undefined) field(d, 'folder', 'string', here)
       } else if (d.kind === 'condition') {
         strings('left', 'right')(d, here)
@@ -97,8 +102,11 @@ function checkShape(doc: FlowDoc): string[] {
       } else if (d.kind === 'delay') field(d, 'ms', 'string', here)
     })
   })
+  if (doc.schemas !== undefined) child(doc, 'schemas', 'doc', () => {})
   list(doc.edges, 'edges', strings('source', 'target'))
-  list(doc.variables, 'variables', (v, at) => { strings('key', 'value')(v, at); field(v, 'secret', 'boolean', at) })
+  list(doc.variables, 'variables', (v, at) => { strings('key', 'value')(v, at); field(v, 'secret', 'boolean', at)
+    if (v.values !== undefined) child(v, 'values', at, (o, here) => { for (const name of Object.keys(o)) field(o, name, 'string', here) })
+  })
   return errors
 }
 
@@ -141,8 +149,8 @@ function checkMeaning(doc: FlowDoc, globals: Set<string>): Problems {
   const declared = new Map<string, string>()
   for (const v of doc.variables) {
     if (declared.has(v.key)) errors.push(`Variable "${v.key}" is declared twice.`)
-    declared.set(v.key, v.value)
-    if (v.secret && v.value) warnings.push(`Secret variable "${v.key}" has a value in the file. Leave it empty before sharing the file.`)
+    declared.set(v.key, v.value || Object.values(v.values ?? {}).find(Boolean) || '')
+    if (v.secret && hasValue(v)) warnings.push(`Secret variable "${v.key}" has a value in the file. Leave it empty before sharing the file.`)
   }
   const savedAt = new Map<string, number>()
   order.forEach((id, i) => {
@@ -181,6 +189,9 @@ function checkMeaning(doc: FlowDoc, globals: Set<string>): Problems {
     const start = (first && declared.get(first)) || url.trim()
     if (!/^(https?:\/\/|\{\{)/i.test(start)) errors.push(`${label(n)}: the URL must start with http:// or https://${first ? `, but the value of {{${first}}} does not` : ', or with a variable such as {{baseUrl}}'}.`)
     if (!(data.timeoutMs > 0)) errors.push(`${label(n)}: timeoutMs must be more than 0.`)
+    const retry = data.retry && retryProblem(data.retry)
+    if (retry) errors.push(`${label(n)}: ${retry}`)
+    if (data.saves.some((s) => s.source === 'cookie' && !s.path.trim())) errors.push(`${label(n)}: a value saved from a cookie needs its name in "path".`)
     const line = body.mode === 'json' ? badLine(body.text) : 0
     if (line) warnings.push(`${label(n)}: the JSON body has a mistake on line ${line}.`)
     for (const c of data.checks) {
@@ -189,7 +200,7 @@ function checkMeaning(doc: FlowDoc, globals: Set<string>): Problems {
       if ((c.op === 'lt' || c.op === 'gt') && (!c.value.trim() || Number.isNaN(Number(c.value)))) errors.push(`${label(n)}: a "${c.op}" check needs a number, not "${c.value}".`)
     }
   }
-  for (const v of doc.variables) for (const name of usedNames({ kind: 'delay', name: '', ms: v.value })) checkName(name, `Variable "${v.key}"`, Infinity)
+  for (const v of doc.variables) for (const name of new Set([v.value, ...Object.values(v.values ?? {})].flatMap((ms) => usedNames({ kind: 'delay', name: '', ms })))) checkName(name, `Variable "${v.key}"`, Infinity)
   if (needValue.size) warnings.push(`Set a value before running: ${[...needValue].join(', ')}.`)
   if (fromGlobals.size) warnings.push(`Uses global variables of this computer: ${[...fromGlobals].join(', ')}. Anyone else who opens the file must set them.`)
   return { errors, warnings }

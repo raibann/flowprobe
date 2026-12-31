@@ -1,8 +1,9 @@
 import type { RunResult, Variable } from './types.ts'
 
 const MASK = '••••••'
-const SENSITIVE = /token|secret|password|passwd|api[-_]?key|credential|basicauth/i
+export const SENSITIVE = /token|secret|password|passwd|api[-_]?key|credential|basicauth/i
 const SENSITIVE_HEADER = /^(authorization|proxy-authorization|cookie|set-cookie|x-api-key)$/i
+const SESSION_COOKIE = /sess|sid|auth|jwt|csrf|xsrf/i
 const JSON_SECRET = /("[^"]*(?:token|secret|password|api_?key)[^"]*"\s*:\s*)"(?:[^"\\]|\\.)*"/gi
 const MAX_BODY = 200_000
 
@@ -17,6 +18,8 @@ export function redact(result: RunResult, variables: Variable[]): RunResult {
   for (const v of variables) collect(v.key, v.value)
   for (const [k, v] of Object.entries(result.variables)) collect(k, v)
   for (const s of result.steps) for (const [k, v] of Object.entries(s.saved ?? {})) collect(k, v)
+  // A cookie such as lang=en is no secret, and hiding "en" everywhere would make a result unreadable.
+  for (const s of result.steps) for (const { name, value = '' } of s.cookies ?? []) if (value.length >= 16 || (value.length >= 4 && (SESSION_COOKIE.test(name) || isSecret(name)))) values.add(value)
   for (const v of [...values]) values.add(encodeURIComponent(v)).add(JSON.stringify(v).slice(1, -1))
   const ordered = [...values].sort((a, b) => b.length - a.length)
 
@@ -28,6 +31,7 @@ export function redact(result: RunResult, variables: Variable[]): RunResult {
     }
     if (Array.isArray(v)) {
       if (key === 'headers') return v.map(([k, x]) => [k, SENSITIVE_HEADER.test(k) ? MASK : clean(x)])
+      if (key === 'cookies') return v.map((c) => ({ ...c, ...(c.value !== undefined && { value: MASK }) }))
       return v.map((x) => clean(x))
     }
     if (v && typeof v === 'object') {
@@ -35,8 +39,9 @@ export function redact(result: RunResult, variables: Variable[]): RunResult {
     }
     return v
   }
+  const { cookies: _, ...kept } = result
   const trimmed = {
-    ...result,
+    ...kept,
     steps: result.steps.map((s) => {
       if (!s.response) return s
       const { base64, ...response } = s.response

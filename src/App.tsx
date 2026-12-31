@@ -12,6 +12,7 @@ import type { Collection, FlowNode, ImportedOp, NodeData, Step } from '../shared
 import { emptyRequest, errorMessage, requestNode } from '../shared/util.ts'
 import { AgentDialog } from './AgentDialog.tsx'
 import { IconButton, IconChoice, Labeled, Method, Note, Problem, STATUS, confirmDeleteBlocks, mono, ms } from './controls.tsx'
+import { EnvironmentSwitch } from './Environments.tsx'
 import { FlowTabs, NewCollectionHost, newCollection } from './Collections.tsx'
 import { dateTime, setLang, t, useLang, type Key, type Lang } from './i18n.ts'
 import { ImportDialog } from './ImportDialog.tsx'
@@ -277,6 +278,7 @@ function TopBar() {
       <IconButton icon={SparklesIcon} label={t('Set up a flow with an AI agent')} variant="outline" size="icon" className="" onClick={() => setAgent(true)} />
       <IconChoice<string> label={t('Theme')} value={theme} options={THEMES.map((o) => ({ ...o, text: t(o.text) }))} onChange={setTheme} />
       <IconChoice<Lang> label={t('Language')} icon={LanguagesIcon} value={lang} options={[{ value: 'en', text: 'English' }, { value: 'km', text: 'ខ្មែរ' }]} onChange={setLang} />
+      <EnvironmentSwitch />
       {running
         ? <Button type="button" onClick={() => running.abort()}><SquareIcon className="fill-current" />{t('Stop')}</Button>
         : <Button type="button" title="Ctrl+Enter" disabled={!id} onClick={() => void run()}><PlayIcon className="fill-current" />{t('Run flow')}</Button>}
@@ -300,7 +302,7 @@ function RunLog() {
     <section aria-label={t('Run results')} data-testid="log" className="row-start-5 flex max-h-[230px] min-h-0 flex-col border-t bg-background min-[761px]:col-start-2 min-[761px]:row-start-4">
       <header className="flex flex-wrap items-center gap-2.5 px-2.5 py-1">
         <Button type="button" variant="ghost" size="sm" aria-expanded={open} className="aria-expanded:bg-transparent" onClick={() => setOpen(!open)}><ChevronRightIcon className={cn(open && 'rotate-90')} /><b className={cn('font-semibold', color)}>{t(label)}</b></Button>
-        <span>{[count('fail') && t('%n failed', { n: count('fail') }), t('%n passed', { n: count('success') }), !viewing && reached < total && t('%n not reached', { n: total - reached })].filter(Boolean).join(', ')}{summary && !running ? ` · ${ms(summary.durationMs)}` : ''}</span>
+        <span>{[count('fail') && t('%n failed', { n: count('fail') }), t('%n passed', { n: count('success') }), !viewing && reached < total && t('%n not reached', { n: total - reached })].filter(Boolean).join(', ')}{summary && !running ? ` · ${ms(summary.durationMs)}` : ''}{summary?.environment && !running ? ` · ${summary.environment}` : ''}</span>
         {viewing && <span className="text-muted-foreground">{t('From %date', { date: dateTime(viewing.startedAt) })}</span>}
         <span className="flex-1" />
         {runId && !running && <span className="flex items-center">{t('Report:')}{(['html', 'junit', 'json'] as const).map((f) => <Button key={f} asChild variant="link" size="sm" className="px-1.5 text-foreground"><a href={`/api/runs/${runId}/report?format=${f}`}>{{ html: 'HTML', junit: 'JUnit', json: 'JSON' }[f]}</a></Button>)}</span>}
@@ -313,7 +315,7 @@ function RunLog() {
             <button type="button" className="grid w-full grid-cols-[14px_minmax(120px,auto)_minmax(0,1fr)_36px_70px] gap-1.5 px-3.5 py-1 text-left tabular-nums outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" onClick={() => pick(s)}>
               <b className={{ running: 'text-primary', fail: 'text-destructive', success: 'text-success' }[s.status]}>{{ running: '•', fail: '✗', success: '✓' }[s.status]}</b>
               <span>{s.name}{s.iteration ? ` [${s.iteration}]` : ''}</span>
-              <span className={cn('truncate', s.status === 'fail' ? 'text-destructive' : 'text-muted-foreground')}>{s.error ?? s.checks?.find((c) => !c.ok)?.label ?? s.detail ?? ''}</span>
+              <span className={cn('truncate', s.status === 'fail' ? 'text-destructive' : 'text-muted-foreground')}>{s.status === 'running' && s.detail ? s.detail : s.error ?? s.checks?.find((c) => !c.ok)?.label ?? s.detail ?? ''}</span>
               <span>{s.response?.status ?? ''}</span><span className="text-right">{s.status === 'running' ? '' : ms(s.durationMs)}</span>
             </button>
           </li>

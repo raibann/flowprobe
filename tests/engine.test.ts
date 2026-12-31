@@ -81,6 +81,49 @@ describe('engine', () => {
     expect(res.status).toBe('stopped')
     expect(r.sent).toHaveLength(0)
   })
+  describe('trying again', () => {
+    const done = [{ id: 'c', source: 'body' as const, path: 'state', op: 'eq' as const, value: 'done' }]
+    const one = (extra: Partial<RequestData>, url?: string) => flow({ a: [req('a', url, extra)], good: [req('good')], bad: [req('bad')] }, ['start out a', 'a success good', 'a fail bad'])
+    it('sends the same request until the checks pass, and reports each try', async () => {
+      let n = 0
+      const r = recorder(() => ok({ state: ++n < 3 ? 'busy' : 'done', n }))
+      const seen: (string | undefined)[] = []
+      const res = await runFlow({ doc: one({ checks: done, saves: [save('n', 'n')], retry: { tries: 5, waitMs: 1 } }, 'http://t/a/{{$guid}}'), send: r.send, emit: (e) => { if (e.type === 'step' && e.step.nodeId === 'a') seen.push(e.step.detail) } })
+      expect(new Set(r.sent.slice(0, 3).map((q) => q.url)).size).toBe(1)
+      expect(r.paths()[3]).toBe('/good')
+      expect(res).toMatchObject({ status: 'passed', variables: { n: 3 } })
+      expect(res.steps).toHaveLength(2)
+      expect(seen).toEqual([undefined, 'Try 1 of 5', 'Try 2 of 5', 'Try 2 of 5', 'Try 3 of 5', 'Passed on try 3 of 5'])
+    })
+    it('follows Fail once, after the last try', async () => {
+      const r = recorder(() => ok({ state: 'busy' }))
+      const res = await runFlow({ doc: one({ checks: done, retry: { tries: 2, waitMs: 1 } }), send: r.send })
+      expect(r.paths()).toEqual(['/a', '/a', '/bad'])
+      expect(res).toMatchObject({ status: 'failed', steps: [{ detail: 'Failed after 2 tries' }, {}] })
+    })
+    it('recovers from a lost connection, and clears its error', async () => {
+      let n = 0
+      const r = recorder(() => { if (!n++) throw new Error('refused'); return ok({}) })
+      const res = await runFlow({ doc: one({ retry: { tries: 2, waitMs: 1 } }), send: r.send })
+      expect(res.status).toBe('passed')
+      expect(res.steps[0].error).toBeUndefined()
+    })
+    it('does not send again when the block itself is wrong', async () => {
+      const r = recorder()
+      const res = await runFlow({ doc: one({ checks: [{ ...done[0], value: '{{nope}}' }], retry: { tries: 5, waitMs: 1 } }), send: r.send })
+      expect(r.paths()).toEqual(['/a', '/bad'])
+      expect(res.steps[0].error).toContain('"nope" has no value')
+      const bad = await runFlow({ doc: one({ retry: { tries: 0, waitMs: 1 } }), send: r.send })
+      expect(bad.steps[0].error).toContain('number of tries')
+    })
+    it('stops while it waits', async () => {
+      const abort = new AbortController()
+      const r = recorder(() => { setTimeout(() => abort.abort(), 10); return ok({ state: 'busy' }) })
+      const res = await runFlow({ doc: one({ checks: done, retry: { tries: 5, waitMs: 60_000 } }), send: r.send, signal: abort.signal })
+      expect(res).toMatchObject({ status: 'stopped', steps: [{ error: 'Stopped' }] })
+      expect(r.sent).toHaveLength(1)
+    })
+  })
   it('starts branches together in parallel mode', async () => {
     let active = 0, peak = 0
     const r = recorder(async () => { peak = Math.max(peak, ++active); await new Promise((s) => setTimeout(s, 10)); active--; return ok({}) })

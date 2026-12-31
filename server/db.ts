@@ -1,7 +1,8 @@
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import type { Collection, Flow, FlowInfo, ImportedCollection, LastSent, RunResult, RunSummary, Variable } from '../shared/types.ts'
+import { findEnvironment, mapKeys } from '../shared/environments.ts'
+import type { Collection, Environment, Flow, FlowInfo, ImportedCollection, LastSent, RunResult, RunSummary, Variable } from '../shared/types.ts'
 import { startDoc, uid, wasSent } from '../shared/util.ts'
 
 const KEEP_RUNS = 100
@@ -31,13 +32,21 @@ export function openStore(path: string) {
   `)
   const columns = new Set(db.prepare('PRAGMA table_info(flows)').all().map((c) => c.name))
   if (!columns.has('folder')) db.exec("ALTER TABLE flows ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
+  if (!db.prepare('PRAGMA table_info(runs)').all().some((c) => c.name === 'environment')) db.exec('ALTER TABLE runs ADD COLUMN environment TEXT')
   const now = () => new Date().toISOString()
   const toFlow = (r: any): Flow => ({ id: r.id, name: r.name, doc: JSON.parse(r.doc) })
   const toCollection = (r: any): Collection => ({ ...JSON.parse(r.content), id: r.id, name: r.name, sourceUrl: r.source_url, updatedAt: r.updated_at })
-  const RUN_COLUMNS = 'id, flow_id AS flowId, flow_name AS flowName, status, started_at AS startedAt, duration_ms AS durationMs, source AS "trigger"'
+  const RUN_COLUMNS = 'id, flow_id AS flowId, flow_name AS flowName, status, started_at AS startedAt, duration_ms AS durationMs, source AS "trigger", environment'
 
   const insertFlow = (f: Flow, collectionId: string, folder = '') =>
     void db.prepare('INSERT INTO flows (id, name, doc, updated_at, folder, collection_id) VALUES (?,?,?,?,?,?)').run(f.id, f.name, JSON.stringify(f.doc), now(), folder, collectionId)
+
+  const setting = <T>(key: string, fallback: T): T => {
+    const row = db.prepare('SELECT value FROM settings WHERE key = ?').get(key) as { value: string } | undefined
+    return row ? JSON.parse(row.value) : fallback
+  }
+  const saveSetting = (key: string, value: unknown) =>
+    void db.prepare('INSERT INTO settings VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value').run(key, JSON.stringify(value))
 
   const store = {
     close: () => db.close(),
@@ -110,8 +119,32 @@ export function openStore(path: string) {
       return id
     },
     /** Variables that every collection can use. */
-    globals: (): Variable[] => JSON.parse((db.prepare("SELECT value FROM settings WHERE key = 'globals'").get() as { value: string } | undefined)?.value ?? '[]'),
-    saveGlobals: (list: Variable[]) => void db.prepare("INSERT INTO settings VALUES ('globals', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value").run(JSON.stringify(list)),
+    globals: (): Variable[] => setting('globals', []),
+    saveGlobals: (list: Variable[]) => saveSetting('globals', list),
+    environments: (): Environment[] => setting('environments', []),
+    /** Values of environments that are gone are deleted everywhere, because they may be secrets. */
+    saveEnvironments: (list: Environment[]) => store.transaction(() => {
+      saveSetting('environments', list)
+      const keep = (id: string) => (list.some((e) => e.id === id) ? id : undefined)
+      store.saveGlobals(mapKeys(store.globals(), keep))
+      for (const f of store.flows()) {
+        const variables = mapKeys(f.doc.variables, keep)
+        if (JSON.stringify(variables) !== JSON.stringify(f.doc.variables)) store.saveFlow({ ...f, doc: { ...f.doc, variables } })
+      }
+    }),
+    /** Links the environments named in a flow file to the ones here, and adds those that are missing. */
+    adoptEnvironments(f: Flow): Flow {
+      const list = store.environments()
+      const before = list.length
+      const variables = mapKeys(f.doc.variables, (name) => {
+        if (!name.trim()) return undefined
+        const hit = findEnvironment(list, name) ?? { id: uid(), name: name.trim() }
+        if (!list.includes(hit)) list.push(hit)
+        return hit.id
+      })
+      if (list.length > before) saveSetting('environments', list)
+      return { ...f, doc: { ...f.doc, variables } }
+    },
     runs: (flowId: string) => db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE flow_id = ? ORDER BY started_at DESC LIMIT ${KEEP_RUNS}`).all(flowId) as unknown as RunSummary[],
     run: (id: string) => {
       const r = db.prepare(`SELECT ${RUN_COLUMNS}, result FROM runs WHERE id = ?`).get(id) as any
@@ -134,7 +167,7 @@ export function openStore(path: string) {
     /** Stores an already redacted result and drops the oldest runs of the flow. */
     saveRun(flow: Flow, result: RunResult, trigger: RunSummary['trigger']) {
       const id = uid()
-      db.prepare('INSERT INTO runs VALUES (?,?,?,?,?,?,?,?)').run(id, flow.id, flow.name, result.status, result.startedAt, result.durationMs, trigger, JSON.stringify(result))
+      db.prepare('INSERT INTO runs (id, flow_id, flow_name, status, started_at, duration_ms, source, result, environment) VALUES (?,?,?,?,?,?,?,?,?)').run(id, flow.id, flow.name, result.status, result.startedAt, result.durationMs, trigger, JSON.stringify(result), result.environment ?? null)
       db.prepare('DELETE FROM runs WHERE flow_id = ?1 AND id NOT IN (SELECT id FROM runs WHERE flow_id = ?1 ORDER BY started_at DESC LIMIT ?2)').run(flow.id, KEEP_RUNS)
       store.keepResponses(flow, result)
       return id

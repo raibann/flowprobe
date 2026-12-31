@@ -35,6 +35,20 @@ Type `{` to pick one from a list. Variables that still need a value are red. The
 
 ![Variables in the sidebar, with the interface in Khmer](../variables.png)
 
+### Use environments
+
+An environment is a set of values for another server, such as Staging or Production. Click **Default** at the top right, choose **Manage environments** and add them by name.
+
+Then choose one from the same menu. The variables in the sidebar now show its values: type the ones that differ, and leave the others empty to use the default value. This works for collection and global variables, and secrets stay secret in every environment.
+
+Runs use the environment you see at the top right. The history and reports show its name. After you switch, **Send** no longer uses values from the last run, such as an access token, so a token from one server is never sent to another.
+
+::: warning
+A variable without a value for the environment uses its default. Before you run against Production, check the variables that decide where requests go and who sends them.
+:::
+
+Deleting an environment also deletes its values in every collection.
+
 These are built in: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}` and `{{$randomInt}}`.
 
 ## Check responses and save values
@@ -45,6 +59,35 @@ Click a request block to open its settings.
 - **Saved values** take something from the response, such as `data.accessToken`, for later blocks to use as `{{accessToken}}`.
 
 **Send** runs only that block.
+
+### Check responses against the API spec
+
+Requests from an OpenAPI or Swagger spec check their responses without any work from you. When the spec has a JSON schema for the status that came back, the body must match it: required fields, types, allowed values, limits, and the formats date, date-time, UUID and email. Each difference is listed as a failed check, such as `API spec: data.items[0].price is a number`.
+
+Fields that the spec does not mention are fine, unless it forbids them with `additionalProperties: false`. If the spec does not describe a body for the status, nothing is compared, and the response says so.
+
+A difference makes the request fail, so it follows **Fail** and saves no values. To turn this off for one block, clear **Check the response against the API spec** under **Checks**.
+
+A collection you imported with an older version has no response schemas yet. Choose **Sync with source** in its **⋯** menu to get them. The preview lists them before anything changes.
+
+### Log in with cookies
+
+Cookies work without any setup. When a response sets one, later requests in the same run send it back, so a login block is enough. As in a browser, a cookie only goes to the host and path it is for, until it expires, and one marked `Secure` needs https, except on `localhost`. Cookies set on a redirect count too.
+
+The **Response** tab lists the cookies that a response set, removed, or tried to set but could not. **Sent request** shows the ones that were sent.
+
+- Every run starts without cookies. **Send** uses those from the last run, unless you switched the environment.
+- To test a request without the login, clear **Send and keep cookies** under **Request**. The block then sends no cookies from other blocks and keeps none for them.
+- A `Cookie` header you write yourself wins over a kept cookie with the same name.
+- Logging in again as another user replaces the first session, if both use the same cookie. Branches that run in parallel share their cookies.
+
+Some APIs also want a CSRF token from a cookie in a header. Under **Save**, choose **from cookie**, enter its name, such as `XSRF-TOKEN`, and use the variable in the header. The value is URL-decoded, as web pages do.
+
+### Wait for work that finishes later
+
+Some APIs answer at once and finish the work later, such as a payment or an export. Under **Checks**, add a check for the result you wait for, such as `data.status` equals `done`, and set **Number of tries** to more than 1. The request is sent again, after the wait you choose, until every check passes. If the last try fails too, the block follows **Fail**.
+
+A request that gets no answer is also tried again. Each try sends the whole request, so be careful with one that creates something.
 
 ![Saving values from a response, with the interface in Khmer](../request.png)
 

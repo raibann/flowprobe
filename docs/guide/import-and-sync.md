@@ -22,6 +22,8 @@ When the API changes, open the **⋯** menu of the collection and choose **Sync 
 
 Syncing updates the linked blocks but keeps your saved values, checks, edited values and connections. Blocks for endpoints that no longer exist stay, marked as removed.
 
+The preview also shows which response schemas changed. After the sync, [responses are checked](./build-a-flow#check-responses-against-the-api-spec) against the new ones.
+
 Requests you renamed, moved, duplicated or deleted stay that way. To bring deleted ones back, choose **Restore deleted requests** in the same menu.
 
 ## Flow files

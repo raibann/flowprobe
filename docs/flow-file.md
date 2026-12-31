@@ -86,14 +86,14 @@ Log in, save the token, then use it to create an order.
 - Place blocks about 290 apart from left to right, and rows about 320 apart. Position matters: when a port leads to several blocks, the top one runs first, with everything after it.
 - Leave `parallel` as `false`, unless the branches do not need each other's values.
 - Give every request a `folder`, which groups it in the sidebar. Use the tags of the spec or the modules of the code. `"Orders / Admin"` is a folder inside another. Without it, the folder comes from the URL.
-- Leave out `ref`, `base` and `missing`. The app uses them to sync with an imported spec.
+- Leave out `ref`, `base` and `missing`, which the app uses to sync with an imported spec. Also leave out `responses` of a block and `schemas` of `doc`. An exported file has them, so responses can be checked against the spec without the app.
 
 ## Blocks
 
 | Kind | Fields in `data`, besides `kind` and `name` | Ports for `sourceHandle` |
 |---|---|---|
 | `start` | none, and no `name` | `out` |
-| `request` | `folder`, `request`, `checks`, `saves`, `timeoutMs` | `success`, `fail` |
+| `request` | `folder`, `request`, `checks`, `saves`, `timeoutMs`, and optionally `retry` | `success`, `fail` |
 | `condition` | `left`, `op`, `right`, such as `"{{status}}"`, `"eq"`, `"paid"` | `true`, `false` |
 | `loop` | `mode` (`count` or `list`), `source`, `item` | `each`, `done` |
 | `delay` | `ms`, as text: `"500"` | `done` |
@@ -109,13 +109,17 @@ A failed request marks the whole run as failed, even when its `fail` port is con
 - `json` text is a string that holds JSON. Put quotes around a variable for text (`"{{name}}"`), and none to keep a number, list or object as it is (`{{quantity}}`).
 - Files for uploads are chosen in the app. Add the form field with an empty value, and tell the user.
 
+- Cookies are kept between requests on their own, so do not save a session cookie or write a `Cookie` header. Add `"skipCookies": true` to the `data` of a block that must be sent without the login, such as one that expects `401`.
+- For work that finishes later, add `"retry": { "tries": 10, "waitMs": 1000 }` and a check for the final result. The request is sent again until every check passes. `tries` is 1 to 100 and counts the first one. Each try sends the whole request, so be careful with one that creates something.
+
 ## Checks and saved values
 
 - A check has a `source` (`status`, `time` in ms, `body` or `header`), a `path`, an `op` and a `value`. `value` is always text.
 - `op` is `eq`, `neq`, `contains`, `exists`, `missing`, `lt`, `gt` or `matches` (a regular expression).
-- A save has a `variable`, a `source` (`body`, `header` or `status`) and a `path`. If the response has no such field, the request fails.
-- In `body`, a path looks like `data.items[0].id`, and an empty path is the whole body. In `header`, it is the header name. Otherwise leave it empty.
+- A save has a `variable`, a `source` (`body`, `header`, `status` or `cookie`) and a `path`. If there is no such value, the request fails.
+- In `body`, a path looks like `data.items[0].id`, and an empty path is the whole body. In `header`, it is the header name, and in `cookie` the cookie name, such as `XSRF-TOKEN` for a CSRF header. Otherwise leave it empty.
 - Add a status check to every request. Without one, any status below 400 passes.
+- Once a request is linked to an imported spec, its responses are also checked against the spec. To turn that off for one that breaks the spec on purpose, add `"skipSpec": true` to its `data`.
 - Take paths from the response schema in the spec. Do not guess.
 
 ## Variables
@@ -123,6 +127,7 @@ A failed request marks the whole run as failed, even when its `fail` port is con
 - Use them as `{{name}}` in URLs, query, headers, bodies, check values, and the fields of the other blocks. Do not use them in the `path` of a check or save.
 - A variable comes from `variables`, from a save in a block that runs earlier, or from a loop.
 - Add everything the user must provide to `variables`. Give keys, tokens and passwords `"secret": true` and an empty value. Never put a real secret in the file.
+- A variable can have other values for environments: `"values": { "Staging": "https://staging.example.com" }`, next to `value`, which is the default. Add them only when the user names the environments. Leave them out for secrets.
 - `baseUrl` includes `http://` or `https://` and has no slash at the end.
 - Built in: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`. Postman's other `$random` variables do not exist here.
 - Postman scripts are not run. Turn them into checks and saves.

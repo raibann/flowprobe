@@ -1,4 +1,5 @@
 import { parse } from 'yaml'
+import { schemaReader } from './contract.ts'
 import type { Body, FormField, ImportedCollection, ImportedOp, KV } from './types.ts'
 import { emptyBody, kv } from './util.ts'
 
@@ -96,6 +97,7 @@ export function parseOpenApi(text: string, sourceUrl?: string | null): ImportedC
     return out
   }
 
+  const contracts = schemaReader(deref, { modern: /^3\.[1-9]/.test(String(doc.openapi)) })
   const ops: ImportedOp[] = []
   const keys = new Set<string>()
   for (const [path, itemIn] of Object.entries<any>(doc.paths)) {
@@ -138,12 +140,14 @@ export function parseOpenApi(text: string, sourceUrl?: string | null): ImportedC
       let opKey = op.operationId || `${method} ${path}`
       if (keys.has(opKey)) opKey = `${method} ${path}`
       keys.add(opKey)
+      const responses = contracts.read(op.responses, v2 ? (op.produces ?? doc.produces ?? []) : undefined)
       ops.push({
         opKey, name: op.summary || op.operationId || `${method} ${path}`, folder: op.tags?.[0] ?? '',
         request: { method, url: `{{baseUrl}}${path.replace(/\{([^}]+)\}/g, '{{$1}}')}`, query, headers, body },
+        ...(responses && { responses }),
       })
     }
   }
   if (!ops.length) throw new Error('The spec has no endpoints to import.')
-  return { name: doc.info?.title ?? 'Imported API', kind: 'openapi', ops, warnings: [...warnings], variables: [...variables].map(([key, value]) => ({ key, value })) }
+  return { name: doc.info?.title ?? 'Imported API', kind: 'openapi', ops, schemas: contracts.schemas, warnings: [...warnings], variables: [...variables].map(([key, value]) => ({ key, value })) }
 }

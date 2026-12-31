@@ -64,7 +64,7 @@ const Block = memo(function Block({ id, data, selected }: NodeProps & { data: Bl
       )}
       {step && (
         <div className="flex justify-between border-t px-2.5 py-1.5 text-muted-foreground">
-          {step.status === 'running' ? t('Running…') : <><b className={cn('font-semibold', step.status === 'fail' ? 'text-destructive' : 'text-success')}>{step.status === 'fail' ? t('Failed') : t('Passed')}</b><span>{step.response ? `${step.response.status} · ` : ''}{ms(step.durationMs)}{step.iteration ? ` · ${step.iteration}` : ''}</span></>}
+          {step.status === 'running' ? (step.detail ?? t('Running…')) : <><b className={cn('font-semibold', step.status === 'fail' ? 'text-destructive' : 'text-success')}>{step.status === 'fail' ? t('Failed') : t('Passed')}</b><span>{step.response ? `${step.response.status} · ` : ''}{ms(step.durationMs)}{step.iteration ? ` · ${step.iteration}` : ''}</span></>}
         </div>
       )}
     </div>

@@ -1,11 +1,16 @@
 import { AlignLeftIcon, CheckIcon, CopyIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
+import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
-import type { Body, Check, NodeData, Op, RequestData, RequestSpec, Save, Step } from '../shared/types.ts'
+import type { Body, Check, NodeData, Op, RequestData, RequestSpec, Responses, Save, Step } from '../shared/types.ts'
+import type { CookieChange } from '../shared/cookies.ts'
+import { checkedStatuses, responseFor } from '../shared/contract.ts'
+import { MAX_TRIES, MAX_WAIT } from '../shared/engine.ts'
 import { badLine, formatJson } from '../shared/json.ts'
+import { linkedOp } from '../shared/sync.ts'
 import { uid } from '../shared/util.ts'
 import { AddButton, Choice, Code, Heading, IconButton, KVEditor, Labeled, Note, Problem, ResizeHandle, confirmDeleteBlocks, methodColor, mono, ms } from './controls.tsx'
 import { CodeArea, CodeInput, Highlight } from './highlight.tsx'
@@ -16,7 +21,8 @@ const OPS: [Op, Key][] = [['eq', 'equals'], ['neq', 'does not equal'], ['contain
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => [m, m] as const)
 const BODIES: [Body['mode'], Key | 'JSON'][] = [['none', 'None'], ['json', 'JSON'], ['form', 'Form with files'], ['urlencoded', 'URL-encoded form'], ['text', 'Plain text']]
 const CHECKS: [Check['source'], Key][] = [['status', 'Status code'], ['body', 'Response field'], ['header', 'Response header'], ['time', 'Response time (ms)']]
-const SAVES: [Save['source'], Key][] = [['body', 'from response field'], ['header', 'from response header'], ['status', 'from status code']]
+const SAVES: [Save['source'], Key][] = [['body', 'from response field'], ['header', 'from response header'], ['cookie', 'from cookie'], ['status', 'from status code']]
+const COOKIE_PROBLEM: Record<NonNullable<CookieChange['problem']>, Key> = { removed: 'removed by the server', secure: 'not kept: it needs https', domain: 'not kept: it is for another host' }
 const unary = (op: Op) => op === 'exists' || op === 'missing'
 const pane = 'flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto p-3'
 
@@ -78,6 +84,9 @@ function RequestEditor({ id, data, running }: { id: string; data: RequestData; r
   const now = steps.filter((s) => s.nodeId === id)
   // An older run from the history shows only what happened in that run.
   const earlier = !now.length && !viewing ? last : undefined
+  const collections = useStore((s) => s.collections)
+  const op = useMemo(() => linkedOp(data, collections), [data, collections])
+  const fromSpec = op && !op.own && collections.some((c) => c.id === data.ref?.collectionId && c.kind === 'openapi')
   const r = data.request
   const edit = (change: Partial<RequestSpec>) => patch<RequestData>(id, { request: { ...r, ...change } })
   const body = (change: Partial<Body>) => edit({ body: { ...r.body, ...change } })
@@ -106,10 +115,15 @@ function RequestEditor({ id, data, running }: { id: string; data: RequestData; r
         {r.body.mode === 'text' && <CodeArea value={r.body.text} aria-label={t('Body')} onChange={(text) => body({ text })} />}
         {(r.body.mode === 'form' || r.body.mode === 'urlencoded') && <KVEditor rows={r.body.fields} noun="field" files={r.body.mode === 'form'} onChange={(fields) => body({ fields })} />}
         <Labeled label={t('Timeout (ms)')}>{(f) => <Input id={f} type="number" min={1} value={data.timeoutMs} onChange={(e) => patch<RequestData>(id, { timeoutMs: Math.max(1, Math.round(Number(e.target.value)) || 1) })} />}</Labeled>
+        <Heading>{t('Cookies')}</Heading>
+        <label className="flex items-start gap-2 text-sm">
+          <Checkbox className="mt-0.5" checked={!data.skipCookies} onCheckedChange={(on) => patch<RequestData>(id, { skipCookies: on === true ? undefined : true })} />
+          <span>{t('Send and keep cookies')}<small className="block text-xs text-muted-foreground">{t('Sends cookies that earlier responses set, as a browser does. Turn it off to test a request without a login.')}</small></span>
+        </label>
       </TabsContent>
-      <TabsContent value="checks" className={cn(pane, 'border-t')}><Checks list={data.checks} onChange={(checks) => patch<RequestData>(id, { checks })} /></TabsContent>
+      <TabsContent value="checks" className={cn(pane, 'border-t')}><Checks list={data.checks} onChange={(checks) => patch<RequestData>(id, { checks })} />{(op?.responses || fromSpec) && <SpecCheck responses={op.responses} skip={Boolean(data.skipSpec)} onChange={(skipSpec) => patch<RequestData>(id, { skipSpec })} />}<Retry value={data.retry} onChange={(retry) => patch<RequestData>(id, { retry })} /></TabsContent>
       <TabsContent value="saves" className={cn(pane, 'border-t')}><Saves list={data.saves} onChange={(saves) => patch<RequestData>(id, { saves })} /></TabsContent>
-      <TabsContent value="response" className={cn(pane, 'border-t')}><Response steps={earlier?.steps ?? now} from={earlier?.at} /></TabsContent>
+      <TabsContent value="response" className={cn(pane, 'border-t')}><Response steps={earlier?.steps ?? now} from={earlier?.at} responses={data.skipSpec ? undefined : op?.responses} /></TabsContent>
     </Tabs>
   </>
 }
@@ -170,6 +184,27 @@ function Checks({ list, onChange }: { list: Check[]; onChange: (l: Check[]) => v
   </>
 }
 
+function SpecCheck({ responses, skip, onChange }: { responses?: Responses; skip: boolean; onChange: (skip: boolean | undefined) => void }) {
+  return <>
+    <Heading>{t('API spec')}</Heading>
+    {responses
+      ? <label className="flex items-start gap-2 text-sm">
+          <Checkbox className="mt-0.5" checked={!skip} onCheckedChange={(on) => onChange(on === true ? undefined : true)} />
+          <span>{t('Check the response against the API spec')}<small className="block text-xs text-muted-foreground">{t('Compares fields, types and allowed values. The spec describes: %list.', { list: checkedStatuses(responses).join(', ') })}</small></span>
+        </label>
+      : <Note>{t('No response schema is known for this request. If the spec has one, sync the collection.')}</Note>}
+  </>
+}
+
+function Retry({ value = { tries: 1, waitMs: 1000 }, onChange }: { value?: RequestData['retry']; onChange: (r: RequestData['retry']) => void }) {
+  const whole = (text: string, min: number, max: number) => Math.min(max, Math.max(min, Math.round(Number(text)) || 0))
+  return <>
+    <Heading>{t('Try again')}</Heading>
+    <Labeled label={t('Number of tries')} hint={t('Sends the request again until every check passes. Use it for work that finishes later. 1 means no second try.')}>{(f) => <Input id={f} type="number" min={1} max={MAX_TRIES} value={value.tries} onChange={(e) => onChange({ ...value, tries: whole(e.target.value, 1, MAX_TRIES) })} />}</Labeled>
+    {value.tries > 1 && <Labeled label={t('Wait between tries (ms)')}>{(f) => <Input id={f} type="number" min={0} max={MAX_WAIT} value={value.waitMs} onChange={(e) => onChange({ ...value, waitMs: whole(e.target.value, 0, MAX_WAIT) })} />}</Labeled>}
+  </>
+}
+
 function Saves({ list, onChange }: { list: Save[]; onChange: (l: Save[]) => void }) {
   const edit = (i: number, change: Partial<Save>) => onChange(list.map((c, j) => (j === i ? { ...c, ...change } : c)))
   return <>
@@ -178,7 +213,7 @@ function Saves({ list, onChange }: { list: Save[]; onChange: (l: Save[]) => void
       <Rule key={s.id} label={t('Remove saved variable')} onRemove={() => onChange(list.filter((_, j) => j !== i))}>
         <Input className={cn(mono, 'text-variable')} value={s.variable} aria-label={t('Variable name')} placeholder="accessToken" onChange={(e) => edit(i, { variable: e.target.value.trim() })} />
         <Choice label={t('Take from')} value={s.source} options={translated(SAVES)} onChange={(source) => edit(i, { source })} />
-        {s.source !== 'status' && <Input className={mono} value={s.path} aria-label={t('Path')} placeholder={s.source === 'body' ? 'data.accessToken' : 'location'} onChange={(e) => edit(i, { path: e.target.value })} />}
+        {s.source !== 'status' && <Input className={mono} value={s.path} aria-label={s.source === 'cookie' ? t('Cookie name') : t('Path')} placeholder={s.source === 'body' ? 'data.accessToken' : s.source === 'cookie' ? 'XSRF-TOKEN' : 'location'} onChange={(e) => edit(i, { path: e.target.value })} />}
       </Rule>
     ))}
     <AddButton onClick={() => onChange([...list, { id: uid(), variable: '', source: 'body', path: '' }])}>{t('Save a value')}</AddButton>
@@ -208,7 +243,7 @@ function Copyable({ text, label, children }: { text: () => string; label: string
 }
 
 /** `from` is set when the steps are not part of the run on screen. */
-function Response({ steps, from }: { steps: Step[]; from?: string }) {
+function Response({ steps, from, responses }: { steps: Step[]; from?: string; responses?: Responses }) {
   const [index, setIndex] = useState(-1)
   useEffect(() => setIndex(-1), [steps.length])
   const step = steps.at(index)
@@ -219,13 +254,16 @@ function Response({ steps, from }: { steps: Step[]; from?: string }) {
   return <>
     {from && <Note>{t('Last response, from %date', { date: dateTime(from) })}</Note>}
     {steps.length > 1 && <Labeled label={t('Iteration')}>{(f) => <Choice id={f} value={String(index < 0 ? steps.length - 1 : index)} options={steps.map((s, i) => [String(i), s.status === 'fail' ? t('%n (failed)', { n: s.iteration ?? i + 1 }) : String(s.iteration ?? i + 1)] as const)} onChange={(v) => setIndex(Number(v))} />}</Labeled>}
-    {step.status === 'running' && <Note>{t('Waiting for the response…')}</Note>}
+    {step.detail && <Note>{step.detail}</Note>}
+    {step.status === 'running' && !response && <Note>{t('Waiting for the response…')}</Note>}
     {response && <p className="text-sm"><b className={cn('font-semibold', response.status < 400 ? 'text-success' : 'text-destructive')}>{response.status} {response.statusText}</b> {ms(step.durationMs)} · {t('%n bytes', { n: response.size.toLocaleString() })}</p>}
     {step.error && <Problem>{step.error}</Problem>}
     {step.checks && step.checks.length > 0 && <ul className="flex flex-col gap-1 text-sm">{step.checks.map((c, i) => (
       <li key={i} className="flex gap-1.5"><span className={c.ok ? 'text-success' : 'text-destructive'}>{c.ok ? '✓' : '✗'}</span><span className="wrap-anywhere">{c.label}{!c.ok && <small className="block text-xs text-muted-foreground">{t('Got %value', { value: String(c.actual) })}</small>}</span></li>
     ))}</ul>}
+    {response && responses && responseFor(responses, response.status)?.schema === undefined && <Note>{t('The API spec does not describe a body for status %n, so it was not checked.', { n: response.status })}</Note>}
     {step.saved && Object.keys(step.saved).length > 0 && <><Heading>{t('Saved')}</Heading><Code>{Object.entries(step.saved).map(([k, v]) => <div key={k}><span className="text-variable">{k}</span> = {typeof v === 'string' ? v : JSON.stringify(v)}</div>)}</Code></>}
+    {step.cookies && step.cookies.length > 0 && <><Heading>{t('Cookies')}</Heading><Code>{step.cookies.map((c, i) => <div key={i}><span className="text-variable">{c.name}</span>{c.problem ? <span className={c.problem === 'removed' ? 'text-muted-foreground' : 'text-destructive'}> ({t(COOKIE_PROBLEM[c.problem])})</span> : ` = ${c.value}`}</div>)}</Code></>}
     {response && <>
       <Heading>{t('Body')}</Heading>
       {response.base64

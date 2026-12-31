@@ -22,12 +22,15 @@ node cli.ts run --file flow.json --var baseUrl=https://staging.example.com
 | Option | What it does |
 |---|---|
 | `--var name=value` | Sets a variable. Use it more than once for more variables. |
+| `--env <name>` | Uses the values of an environment, such as `Staging`. Without it, the default values are used, whatever the app is set to. |
 | `--report <file>` | Writes a report. The file name ends in `.json`, `.html` or `.xml` (JUnit). |
 | `--db <file>` | Uses another database file |
 
 ## Secrets in CI
 
 Flows from the database also use your global variables. An exported file includes the global variables its flow uses, so it works on another computer. `run --file` and `validate` use only what is in the file.
+
+An exported file includes the values of every environment, so `--env` also works with `--file`.
 
 Exported files leave out secret values. Supply them with `--var`, or with an environment variable such as `FLOWPROBE_VAR_adminPassword`.
 
