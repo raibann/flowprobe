@@ -113,6 +113,20 @@ describe('a run', () => {
     expect((await run(doc(), { id: 1, name: 'n' })).status).toBe('passed')
     expect((await run(doc({ skipSpec: true }))).status).toBe('passed')
   })
+  it('can be turned off for a whole collection, also after a sync', async () => {
+    const off = editLibrary(c, { do: 'checkSpec', on: false })
+    const runWith = async (x: Collection) => (await runFlow({ doc: withContracts(doc(), [x]), send: async () => res({ name: 'n' }) })).status
+    expect(await runWith(off)).toBe('passed')
+    expect(withContracts(doc(), [off])).toEqual(doc())
+    expect(await runWith(asCollection(keepEdits(off, c)))).toBe('passed')
+    // Its schemas stay, so turning it on needs no new sync.
+    expect(await runWith(asCollection(JSON.parse(JSON.stringify(editLibrary(off, { do: 'checkSpec', on: true })))))).toBe('failed')
+    // Another collection in the same flow keeps its checks.
+    const d = doc()
+    d.nodes.push({ ...structuredClone(d.nodes[1]), id: 'b' })
+    ;(d.nodes[2].data as RequestData).ref!.collectionId = 'd'
+    expect(withContracts(d, [off, { ...c, id: 'd' }]).nodes.map((n) => 'responses' in n.data)).toEqual([false, false, true])
+  })
   it('tries again until the response matches', async () => {
     let n = 0
     const r = await runFlow({ doc: withContracts(doc({ retry: { tries: 3, waitMs: 0 } }), [c]), send: async () => res({ name: 'n', ...(++n > 1 && { id: 1 }) }) })

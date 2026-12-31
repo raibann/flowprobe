@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { Button } from '@/components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from '@/components/ui/dialog'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
+import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuSub, DropdownMenuSubContent, DropdownMenuSubTrigger, DropdownMenuTrigger } from '@/components/ui/dropdown-menu'
 import { Input } from '@/components/ui/input'
 import { cn } from '@/lib/utils'
 import type { Collection, FlowInfo, ImportedOp } from '../shared/types.ts'
@@ -208,6 +208,7 @@ export function CollectionList({ onImport, onAdd, onOpen }: ListProps) {
           <Menu name={f.name}>
             {item(hasSource(c) ? 'Sync with source' : 'Import requests', () => onImport(c))}
             {Boolean(c.deleted?.length) && item('Restore deleted requests', () => edit(c, { do: 'restore' }))}
+            {(c.skipSpec || c.ops.some((o) => o.responses)) && <DropdownMenuCheckboxItem checked={!c.skipSpec} onCheckedChange={(on) => edit(c, { do: 'checkSpec', on })}>{t('Check responses against the API spec')}</DropdownMenuCheckboxItem>}
             <DropdownMenuSeparator />
             {item('Rename', () => setAsking({ type: 'rename', flow: f }))}
             {item('Duplicate', () => void attempt(() => duplicateFlow(f.id)))}

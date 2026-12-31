@@ -13,6 +13,7 @@ export type LibraryEdit =
   | { do: 'duplicateFolder'; from: string }
   | { do: 'deleteFolder'; from: string }
   | { do: 'restore' }
+  | { do: 'checkSpec'; on: boolean }
 
 /** Whether the requests came from a spec, and not from a flow file or an empty collection. */
 export const hasSource = (c: ImportedCollection) => [...c.ops, ...(c.deleted ?? [])].some((o) => !o.own)
@@ -37,6 +38,8 @@ export function editLibrary<C extends ImportedCollection>(c: C, e: LibraryEdit):
     }
     case 'deleteFolder': return remove((o) => inFolder(o.folder, e.from))
     case 'restore': return { ...c, ops: [...c.ops, ...(c.deleted ?? [])], deleted: [] }
+    // Undefined is left out when the collection is stored.
+    case 'checkSpec': return { ...c, skipSpec: e.on ? undefined : true }
     default: throw new Error('That change is not supported.')
   }
 }
@@ -79,7 +82,7 @@ export function relink(flow: Flow, collectionId: string, replaced: Map<string, I
   return { ...flow, doc: { ...flow.doc, nodes } }
 }
 
-/** Carries renamed, moved, copied and deleted requests over to a newly imported version. */
+/** Carries renamed, moved, copied and deleted requests, and the setting for spec checks, over to a newly imported version. */
 export function keepEdits(old: ImportedCollection | undefined, next: ImportedCollection): ImportedCollection {
   if (!old) return next
   const replaced = replacedBySpec(old, next)
@@ -94,5 +97,5 @@ export function keepEdits(old: ImportedCollection | undefined, next: ImportedCol
   ]
   // A copy keeps working when the spec no longer has the schemas it was made with.
   const schemas = usedSchemas(all.map((o) => o.responses), { ...old.schemas, ...next.schemas })
-  return { ...next, schemas, ops: all.filter((o) => !deleted.has(o.opKey)), deleted: all.filter((o) => deleted.has(o.opKey)) }
+  return { ...next, ...(old.skipSpec && { skipSpec: true }), schemas, ops: all.filter((o) => !deleted.has(o.opKey)), deleted: all.filter((o) => deleted.has(o.opKey)) }
 }
