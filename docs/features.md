@@ -7,6 +7,7 @@
 - Branches that run in order, or in parallel
 - One click lines up all blocks without changing the order they run in
 - Up to five flows running at once, also while their tab is closed
+- One run for each row of a CSV or JSON file, to test a flow with many values
 - Undo for deleted blocks
 
 ## Requests

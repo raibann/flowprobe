@@ -1,5 +1,5 @@
-import { PlusIcon, XIcon, type LucideIcon } from 'lucide-react'
-import { useId, useState, type ComponentProps, type ReactNode } from 'react'
+import { FileIcon, UploadIcon, PlusIcon, XIcon, type LucideIcon } from 'lucide-react'
+import { useEffect, useId, useState, type ComponentProps, type ReactNode } from 'react'
 import { create } from 'zustand'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from '@/components/ui/alert-dialog'
 import { Button } from '@/components/ui/button'
@@ -98,6 +98,30 @@ export function IntoChoice({ title = t('You already have this API'), name, note,
     </fieldset>
   )
 }
+/** A box that takes one file by drag and drop or from the file window. `name` is the file it has. */
+export function FileDrop({ name, title, hint, accept, onFile }: { name?: string; title: string; hint: string; accept: string; onFile: (f: File) => void }) {
+  const [over, setOver] = useState(false)
+  // A file dropped next to the box would otherwise replace the page.
+  useEffect(() => {
+    const stop = (e: DragEvent) => e.preventDefault()
+    addEventListener('dragover', stop)
+    addEventListener('drop', stop)
+    return () => { removeEventListener('dragover', stop); removeEventListener('drop', stop) }
+  }, [])
+  const Icon = name ? FileIcon : UploadIcon
+  return (
+    <label className={cn('flex min-h-36 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-muted-foreground/50 p-4 text-center text-sm transition-colors hover:bg-muted focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50', over && 'border-primary bg-primary/10')}
+      onDragOver={(e) => { e.preventDefault(); setOver(true) }}
+      onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false) }}
+      onDrop={(e) => { e.preventDefault(); setOver(false); if (e.dataTransfer.files[0]) onFile(e.dataTransfer.files[0]) }}>
+      <Icon className="size-6 text-muted-foreground" />
+      <span className="max-w-full font-medium wrap-anywhere">{name ?? title}</span>
+      <span className="text-xs text-muted-foreground">{hint}</span>
+      <input type="file" accept={accept} className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) onFile(f) }} />
+    </label>
+  )
+}
+
 export const Note = ({ children }: { children: ReactNode }) => <p className="text-sm text-muted-foreground">{children}</p>
 export const Problem = ({ children }: { children: ReactNode }) => <p role="alert" className="text-sm wrap-anywhere text-destructive">{children}</p>
 export const Heading = ({ children }: { children: ReactNode }) => <h3 className="text-sm font-semibold">{children}</h3>

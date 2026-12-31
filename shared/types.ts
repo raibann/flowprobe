@@ -102,8 +102,14 @@ export type RunResult = {
   variables: Record<string, unknown>
   /** The cookies at the end, for a single block that is sent next. Never stored. */
   cookies?: Cookie[]
+  /** Set when a data file was used. The steps are in the rows then. */
+  rows?: RowResult[]
 }
-export type RunEvent = { type: 'step'; step: Step } | { type: 'end'; result: RunResult; runId?: string }
+/** One line of a data file: values by variable name. */
+export type Row = Record<string, unknown>
+export type RowResult = RunResult & { values: Row }
+/** Steps belong to the row that ends next. */
+export type RunEvent = { type: 'step'; step: Step } | { type: 'row'; row: RowResult } | { type: 'end'; result: RunResult; runId?: string }
 
 export type PreparedRequest = {
   method: string
@@ -133,4 +139,4 @@ export type ImportedCollection = {
 export type Collection = ImportedCollection & { id: string; sourceUrl: string | null; updatedAt: string }
 export type OpChange = { opKey: string; name: string; method: string; changes: string[]; usedIn: string[] }
 export type SyncPreview = { name: string; added: OpChange[]; changed: OpChange[]; removed: OpChange[]; unchanged: number; warnings: string[] }
-export type RunSummary = { id: string; flowId: string; flowName: string; status: RunStatus; startedAt: string; durationMs: number; trigger: 'app' | 'cli'; environment: string | null }
+export type RunSummary = { id: string; flowId: string; flowName: string; status: RunStatus; startedAt: string; durationMs: number; trigger: 'app' | 'cli'; environment: string | null; rows: number | null }

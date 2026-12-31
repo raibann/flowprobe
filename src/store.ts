@@ -2,7 +2,7 @@ import type { Connection, EdgeChangeset, NodeChangeset } from '@xyflow/react'
 import { useMemo } from 'react'
 import { toast } from 'sonner'
 import { create } from 'zustand'
-import type { Collection, Environment, Flow, FlowEdge, FlowInfo, FlowNode, ImportedOp, LastSent, NodeData, RunResult, RunSummary, Step, Variable } from '../shared/types.ts'
+import type { Collection, Environment, Flow, FlowEdge, FlowInfo, FlowNode, ImportedOp, LastSent, NodeData, Row, RowResult, RunResult, RunSummary, Step, Variable } from '../shared/types.ts'
 import type { LibraryEdit } from '../shared/library.ts'
 import { blocksOf, placeOp } from '../shared/sync.ts'
 import { arrange } from '../shared/layout.ts'
@@ -12,7 +12,7 @@ import { api } from './api.ts'
 import { t } from './i18n.ts'
 
 type Snapshot = { nodes: FlowNode[]; edges: FlowEdge[] }
-export type Summary = Omit<RunResult, 'steps'>
+export type Summary = Omit<RunResult, 'steps' | 'rows'>
 
 /** Everything that belongs to one open flow. */
 type OpenFlow = {
@@ -27,6 +27,11 @@ type OpenFlow = {
   /** The last response of each request block, by block id. It stays until the block is sent again. */
   lastSent: Record<string, LastSent>
   summary: Summary | null
+  /** The rows of a run with a data file, and the number of rows it was started with. `steps` are those of the row at `row`. */
+  rows: RowResult[] | null
+  row: number
+  rowCount: number
+  dataFile: File | null
   /** Set while an older run is shown. */
   viewing: RunSummary | null
   runId: string | null
@@ -53,7 +58,7 @@ type State = OpenFlow & {
 
 const blank: OpenFlow = {
   id: '', name: '', nodes: [], edges: [], variables: [], parallel: false,
-  selected: null, steps: [], lastSent: {}, summary: null, viewing: null, runId: null, running: null, runs: [], saving: 'saved', undo: [],
+  selected: null, steps: [], lastSent: {}, summary: null, rows: null, row: 0, rowCount: 0, dataFile: null, viewing: null, runId: null, running: null, runs: [], saving: 'saved', undo: [],
 }
 export const useStore = create<State>(() => ({ ...blank, ready: false, flows: [], collections: [], globals: [], environments: [], environment: '', tabs: [], parked: {} }))
 const set = useStore.setState
@@ -379,25 +384,44 @@ export function patch<T extends NodeData>(id: string, change: Partial<T>) {
 // Browsers allow six connections to one server. One is kept free for saving.
 const MAX_RUNNING = 5
 
-export async function run(only?: string) {
+/** The first row that did not pass is the one to look at. */
+const showRows = (rows: RowResult[]) => {
+  const row = Math.max(0, rows.findIndex((r) => r.status !== 'passed'))
+  return { rows, row, rowCount: rows.length, steps: rows[row]?.steps ?? [] }
+}
+export const showRow = (row: number) => set((s) => (s.rows?.[row] && !s.running ? { row, steps: s.rows[row].steps } : s))
+
+/** Runs the whole flow, only one block, or the flow once for each row of a data file. */
+export async function run(only?: string, data?: Row[]) {
   const before = get()
   const { id } = before
   if (!id || before.running) return
   if (Object.values(before.parked).filter((f) => f.running).length >= MAX_RUNNING) return notify(t('Up to %n flows can run at the same time.', { n: MAX_RUNNING }), true)
   const controller = new AbortController()
-  const at = new Date().toISOString()
-  update(id, (s) => ({ running: controller, viewing: null, runId: only ? s.runId : null, steps: only ? s.steps.filter((x) => x.nodeId !== only) : [], summary: only ? s.summary : null }))
+  let at = new Date().toISOString()
+  /** The next step belongs to a new row. */
+  let fresh = false
+  update(id, (s) => ({ running: controller, viewing: null, runId: only ? s.runId : null, steps: only ? s.steps.filter((x) => x.nodeId !== only) : [], summary: only ? s.summary : null, ...(!only && { rows: data ? [] : null, row: 0, rowCount: data?.length ?? 0 }) }))
   try {
     await Promise.all([flush(id), flushGlobals()])
     // A single block can reuse values and cookies from the last live run, such as an access token. One from another environment must not be sent there.
     const { environment } = before
     const name = before.environments.find((e) => e.id === environment)?.name
     const from = only && !before.viewing && before.summary?.environment === name ? before.summary : undefined
-    const vars = from?.variables
+    const row = from && before.rows?.[before.row]
+    const vars = (row ?? from)?.variables
     const start = new Set(runVariables(before.variables, before.globals, environment).map((v) => v.key))
-    const carried = vars && Object.fromEntries(Object.entries(vars).filter(([k]) => !start.has(k)))
-    await api.execute(id, { only, vars: carried, cookies: from?.cookies, environment }, controller.signal, (e) => {
-      if (e.type === 'step') {
+    const carried = vars && { ...Object.fromEntries(Object.entries(vars).filter(([k]) => !start.has(k))), ...row?.values }
+    await api.execute(id, { only, vars: carried, cookies: (row ?? from)?.cookies, environment, rows: data }, controller.signal, (e) => {
+      if (e.type === 'row') {
+        fresh = true
+        update(id, (s) => ({ rows: [...(s.rows ?? []), e.row], row: (s.rows?.length ?? 0) + 1 }))
+      } else if (e.type === 'step') {
+        if (fresh) {
+          at = new Date().toISOString()
+          update(id, () => ({ steps: [] }))
+          fresh = false
+        }
         update(id, (s) => {
           const i = s.steps.findIndex((x) => x.id === e.step.id)
           const steps = i < 0 ? [...s.steps, e.step] : s.steps.with(i, e.step)
@@ -407,16 +431,21 @@ export async function run(only?: string) {
         })
       } else {
         const { steps: _, ...summary } = e.result
-        update(id, (s) => ({ summary: only ? { ...summary, status: s.summary?.status ?? summary.status, durationMs: s.summary?.durationMs ?? summary.durationMs } : summary, runId: e.runId ?? s.runId }))
+        update(id, (s) => ({ summary: only ? { ...summary, status: s.summary?.status ?? summary.status, durationMs: s.summary?.durationMs ?? summary.durationMs } : summary, runId: e.runId ?? s.runId, ...(data && showRows(s.rows ?? [])) }))
       }
     })
     await refreshRuns(id)
   } catch (e) {
     if (controller.signal.aborted) {
-      update(id, (s) => ({
-        steps: s.steps.map((x) => (x.status === 'running' ? { ...x, status: 'fail', error: t('Stopped') } : x)),
-        summary: { status: 'stopped', startedAt: new Date().toISOString(), durationMs: s.steps.reduce((t, x) => t + x.durationMs, 0), variables: {} },
-      }))
+      update(id, (s) => {
+        const steps = s.steps.map((x): Step => (x.status === 'running' ? { ...x, status: 'fail', error: t('Stopped') } : x))
+        const time = (list: Step[]) => list.reduce((t, x) => t + x.durationMs, 0)
+        const summary: Summary = { status: 'stopped', startedAt: new Date().toISOString(), durationMs: time(steps), variables: {} }
+        if (!data) return { steps, summary }
+        const done = s.rows ?? []
+        const rows = fresh || !data[done.length] ? done : [...done, { ...summary, steps, values: data[done.length] }]
+        return { summary: { ...summary, durationMs: rows.reduce((t, r) => t + r.durationMs, 0) }, ...showRows(rows), rowCount: data.length }
+      })
       // The server records a stopped run just after the connection closes.
       setTimeout(() => void attempt(() => refreshRuns(id)), 300)
     } else notify(errorMessage(e), true)
@@ -427,10 +456,10 @@ export async function run(only?: string) {
 }
 export async function openRun(r: RunSummary) {
   const { result, ...info } = await api.run(r.id)
-  const { steps, ...summary } = result
-  update(r.flowId, () => ({ steps, summary, viewing: info, runId: r.id }))
+  const { steps, rows, ...summary } = result
+  update(r.flowId, () => ({ steps, rows: null, summary, ...(rows && showRows(rows)), viewing: info, runId: r.id }))
 }
-export const closeRun = () => set({ steps: [], summary: null, viewing: null, runId: null })
+export const closeRun = () => set({ steps: [], summary: null, rows: null, viewing: null, runId: null })
 
 // While developing, reload the page when this file changes. A live update would replace the store and leave it empty.
 if (import.meta.hot) import.meta.hot.accept(() => location.reload())

@@ -100,6 +100,29 @@ A request that gets no answer is also tried again. Each try sends the whole requ
 - Any failed block marks the run as failed, even if its Fail port is connected. To test for an expected error, add a status check such as "equals 401".
 - If two branches lead to the same block, it runs once, when the first branch reaches it.
 
+## Run with a data file
+
+To test the same flow with different values, put them in a file and click the table button beside **Run flow**. The flow runs once for each row.
+
+```csv
+email,role,expectedStatus
+ann@example.com,admin,201
+bob@example.com,guest,403
+,guest,422
+```
+
+The first line has the names of variables. Use them in your blocks as usual, such as `{{email}}`, also in a check: status equals `{{expectedStatus}}`.
+
+- The values of a row are used instead of the ones in **Variables**. A variable that has no column keeps its value.
+- An empty cell sends an empty text. To leave a value out and use the one in **Variables**, use a JSON file without that field.
+- Values from a CSV file are text. If a JSON body needs a number, or `true`, use a JSON file: `[{"email": "ann@example.com", "age": 30}]`.
+- CSV files can use commas, semicolons or tabs, and must be saved as UTF-8.
+- A file can have up to 500 rows. They run one after the other, each with its own cookies and saved values.
+
+The results list the rows beside their steps. Click a row to see it on the canvas. The whole file is one run in **History** and one report.
+
+Values of secret variables, and of columns named like a password or token, are masked in the history and in reports. Other values are kept as they are.
+
 ## Move around the canvas
 
 The grid button at the bottom left lines up all blocks: each branch gets its own row, and blocks without a line go to the bottom. The blocks still run in the same order.

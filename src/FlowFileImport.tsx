@@ -1,5 +1,4 @@
-import { FileJsonIcon, UploadIcon } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Button } from '@/components/ui/button'
 import { DialogFooter } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
@@ -9,7 +8,7 @@ import { findTwin } from '../shared/library.ts'
 import { errorMessage } from '../shared/util.ts'
 import { validateFlow, type Problems } from '../shared/validate.ts'
 import { api } from './api.ts'
-import { Heading, IntoChoice, Problem } from './controls.tsx'
+import { FileDrop, Heading, IntoChoice, Problem } from './controls.tsx'
 import { t } from './i18n.ts'
 import { addFlow, flush, notify, replaceBlocks, useStore } from './store.ts'
 
@@ -18,21 +17,11 @@ type Picked = Problems & { file: string; text: string; name: string; requests: n
 /** Takes a flow file by drag and drop or from the file window, and shows what is wrong with it before it is added. `into` is the collection it was opened from. */
 export function FlowFileImport({ into, onClose }: { into?: Collection; onClose: () => void }) {
   const [picked, setPicked] = useState<Picked | null>(null)
-  const [over, setOver] = useState(false)
   const [update, setUpdate] = useState(false)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
 
-  // A file dropped next to the box would otherwise replace the page.
-  useEffect(() => {
-    const stop = (e: DragEvent) => e.preventDefault()
-    addEventListener('dragover', stop)
-    addEventListener('drop', stop)
-    return () => { removeEventListener('dragover', stop); removeEventListener('drop', stop) }
-  }, [])
-
-  const pick = async (f?: File) => {
-    if (!f) return
+  const pick = async (f: File) => {
     setError('')
     try {
       const text = await f.text()
@@ -65,15 +54,8 @@ export function FlowFileImport({ into, onClose }: { into?: Collection; onClose: 
   }
   return (
     <div className="flex min-w-0 flex-col gap-4">
-      <label className={cn('flex min-h-36 cursor-pointer flex-col items-center justify-center gap-1.5 rounded-lg border border-dashed border-muted-foreground/50 p-4 text-center text-sm transition-colors hover:bg-muted focus-within:border-ring focus-within:ring-3 focus-within:ring-ring/50', over && 'border-primary bg-primary/10')}
-        onDragOver={(e) => { e.preventDefault(); setOver(true) }}
-        onDragLeave={(e) => { if (!e.currentTarget.contains(e.relatedTarget as Node | null)) setOver(false) }}
-        onDrop={(e) => { e.preventDefault(); setOver(false); void pick(e.dataTransfer.files[0]) }}>
-        {picked ? <FileJsonIcon className="size-6 text-muted-foreground" /> : <UploadIcon className="size-6 text-muted-foreground" />}
-        <span className="max-w-full font-medium wrap-anywhere">{picked ? picked.file : t('Drop a flow file here, or click to choose one')}</span>
-        <span className="text-xs text-muted-foreground">{!picked ? t('A .json file exported from Flowprobe or written by an AI agent') : picked.broken ? t('Choose another file') : t('%name has %n requests.', { name: picked.name, n: picked.requests })}</span>
-        <input type="file" accept=".json,application/json" className="sr-only" onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; void pick(f) }} />
-      </label>
+      <FileDrop accept=".json,application/json" name={picked?.file} title={t('Drop a flow file here, or click to choose one')} onFile={(f) => void pick(f)}
+        hint={!picked ? t('A .json file exported from Flowprobe or written by an AI agent') : picked.broken ? t('Choose another file') : t('%name has %n requests.', { name: picked.name, n: picked.requests })} />
       {picked?.twin && <IntoChoice name={picked.twin.name} update={update} disabled={busy} onChange={setUpdate} {...(into && { title: t('Where should it go?'), other: t('Leaves %name as it is.', { name: picked.twin.name }) })}
         note={picked.twin.blocks ? t('Replaces its %n blocks. Its requests and the values of its variables stay. Ctrl+Z brings the old blocks back.', { n: picked.twin.blocks }) : t('Adds the blocks to its empty flow and links them to its requests.')} />}
       {picked && (picked.errors.length > 0 || picked.warnings.length > 0) && (

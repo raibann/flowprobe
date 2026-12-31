@@ -198,7 +198,7 @@ function History() {
   return <>
     <div className="flex flex-col gap-0.5">{runs.map((r) => (
       <Button type="button" variant="ghost" key={r.id} className={cn(rowButton, 'flex-col items-start gap-0.5 px-2', viewing === r.id && 'bg-muted')} aria-pressed={viewing === r.id} onClick={() => void attempt(() => openRun(r))}>
-        <span><b className={cn('font-semibold', STATUS[r.status][1])}>{t(STATUS[r.status][0])}</b> {ms(r.durationMs)}{r.trigger === 'cli' ? ' · CLI' : ''}{r.environment ? ` · ${r.environment}` : ''}</span>
+        <span><b className={cn('font-semibold', STATUS[r.status][1])}>{t(STATUS[r.status][0])}</b> {ms(r.durationMs)}{r.trigger === 'cli' ? ' · CLI' : ''}{r.environment ? ` · ${r.environment}` : ''}{r.rows ? ` · ${t('Rows: %n', { n: r.rows })}` : ''}</span>
         <time className="text-xs text-muted-foreground" dateTime={r.startedAt}>{dateTime(r.startedAt)}</time>
       </Button>
     ))}</div>

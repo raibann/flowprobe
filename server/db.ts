@@ -33,10 +33,11 @@ export function openStore(path: string) {
   const columns = new Set(db.prepare('PRAGMA table_info(flows)').all().map((c) => c.name))
   if (!columns.has('folder')) db.exec("ALTER TABLE flows ADD COLUMN folder TEXT NOT NULL DEFAULT ''")
   if (!db.prepare('PRAGMA table_info(runs)').all().some((c) => c.name === 'environment')) db.exec('ALTER TABLE runs ADD COLUMN environment TEXT')
+  if (!db.prepare('PRAGMA table_info(runs)').all().some((c) => c.name === 'row_count')) db.exec('ALTER TABLE runs ADD COLUMN row_count INTEGER')
   const now = () => new Date().toISOString()
   const toFlow = (r: any): Flow => ({ id: r.id, name: r.name, doc: JSON.parse(r.doc) })
   const toCollection = (r: any): Collection => ({ ...JSON.parse(r.content), id: r.id, name: r.name, sourceUrl: r.source_url, updatedAt: r.updated_at })
-  const RUN_COLUMNS = 'id, flow_id AS flowId, flow_name AS flowName, status, started_at AS startedAt, duration_ms AS durationMs, source AS "trigger", environment'
+  const RUN_COLUMNS = 'id, flow_id AS flowId, flow_name AS flowName, status, started_at AS startedAt, duration_ms AS durationMs, source AS "trigger", environment, row_count AS rows'
 
   const insertFlow = (f: Flow, collectionId: string, folder = '') =>
     void db.prepare('INSERT INTO flows (id, name, doc, updated_at, folder, collection_id) VALUES (?,?,?,?,?,?)').run(f.id, f.name, JSON.stringify(f.doc), now(), folder, collectionId)
@@ -167,9 +168,9 @@ export function openStore(path: string) {
     /** Stores an already redacted result and drops the oldest runs of the flow. */
     saveRun(flow: Flow, result: RunResult, trigger: RunSummary['trigger']) {
       const id = uid()
-      db.prepare('INSERT INTO runs (id, flow_id, flow_name, status, started_at, duration_ms, source, result, environment) VALUES (?,?,?,?,?,?,?,?,?)').run(id, flow.id, flow.name, result.status, result.startedAt, result.durationMs, trigger, JSON.stringify(result), result.environment ?? null)
+      db.prepare('INSERT INTO runs (id, flow_id, flow_name, status, started_at, duration_ms, source, result, environment, row_count) VALUES (?,?,?,?,?,?,?,?,?,?)').run(id, flow.id, flow.name, result.status, result.startedAt, result.durationMs, trigger, JSON.stringify(result), result.environment ?? null, result.rows?.length ?? null)
       db.prepare('DELETE FROM runs WHERE flow_id = ?1 AND id NOT IN (SELECT id FROM runs WHERE flow_id = ?1 ORDER BY started_at DESC LIMIT ?2)').run(flow.id, KEEP_RUNS)
-      store.keepResponses(flow, result)
+      store.keepResponses(flow, result.rows?.findLast((r) => r.steps.length) ?? result)
       return id
     },
     /** Deletes the run history, and with it the last responses. */

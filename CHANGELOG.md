@@ -2,6 +2,12 @@
 
 What changed in each version of Flowprobe, newest first.
 
+## Unreleased
+
+### Added
+
+- A flow can run once for each row of a CSV or JSON file, whose columns set variables. Use the table button beside **Run flow**, or `--data` on the command line. The results, the history entry and the reports show every row.
+
 ## 0.3.0 (2026-12-31)
 
 ### Added
