@@ -41,7 +41,7 @@ More in [Import and sync](./guide/import-and-sync).
 ## Runs on your machine
 
 - One local SQLite file, with no account
-- Node or [Docker](./guide/docker)
+- [Downloads](./guide/getting-started#download) for Windows, Mac and Linux, or [Docker](./guide/docker)
 - English and Khmer, with light and dark themes
 
 ## For AI agents
@@ -57,6 +57,7 @@ The version that added each main feature, newest first. The [changelog](https://
 ### 0.5.0
 
 - [Flow blocks](./guide/build-a-flow#run-another-flow) that run another flow
+- [Downloads](./guide/getting-started#download) for Windows, Mac and Linux, with Node included
 
 ### 0.4.0
 
