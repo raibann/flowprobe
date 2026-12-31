@@ -37,7 +37,11 @@ jobs:
           TAG: ${{ github.event.release.tag_name }}
         run: |
           gh release download $TAG --pattern 'flowprobe-*.zip'
-          unzip -q flowprobe-*.zip -d "a folder"
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -Command "Expand-Archive flowprobe-*.zip 'a folder'"
+          else
+            unzip -q flowprobe-*.zip -d "a folder"
+          fi
           mv "a folder"/flowprobe-* "a folder/flowprobe"
       - name: Start it
         working-directory: a folder/flowprobe
