@@ -2,6 +2,16 @@
 
 What changed in each version of Flowprobe, newest first.
 
+## 0.5.0 (2026-12-31)
+
+### Before you update
+
+- 0.4.0 and earlier cannot open a flow that has a Flow block, or a flow file with one. Copy `data/flowprobe.db` if you may go back.
+
+### Added
+
+- A **Flow** block runs another flow, so steps such as a login are built only once. It passes values in, keeps the ones you choose, and shares cookies. The inner steps appear in the results, the history and reports, and exported files include the flows they run.
+
 ## 0.4.0 (2026-12-31)
 
 ### Before you update

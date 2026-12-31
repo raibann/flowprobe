@@ -72,12 +72,22 @@ export function usedNames(data: NodeData): string[] {
   } else if (data.kind === 'condition') texts.push(data.left, data.right)
   else if (data.kind === 'loop') texts.push(data.source)
   else if (data.kind === 'delay') texts.push(data.ms)
+  else if (data.kind === 'flow') for (const i of data.inputs) texts.push(i.value)
   return texts.flatMap((t) => [...t.matchAll(TOKEN)].map((m) => m[1]))
 }
+
+/** Names of the variables that a block sets. */
+export const savedNames = (data: NodeData): string[] => (data.kind === 'request' || data.kind === 'flow' ? data.saves.map((s) => s.variable).filter(Boolean) : [])
 
 /** Root variable names used by a block, in order of appearance. */
 export const usedVariables = (data: NodeData): string[] =>
   [...new Set(usedNames(data).map((n) => splitName(n)[0]))].filter((n) => !n.startsWith('$'))
+
+/** Every variable that the blocks of a flow, or the values of its variables, use. */
+export const namesIn = (d: Pick<FlowDoc, 'nodes' | 'variables'>): string[] => [
+  ...d.nodes.flatMap((n) => usedVariables(n.data)),
+  ...d.variables.flatMap((v) => [v.value, ...Object.values(v.values ?? {})]).flatMap((ms) => usedVariables({ kind: 'delay', name: '', ms })),
+]
 
 /**
  * The variables a flow runs with. Its own come first, and global ones fill in what it does not have or left empty.
@@ -99,7 +109,7 @@ export function withGlobals(own: Variable[], globals: Variable[]): Variable[] {
 export function providedVariables(doc: Pick<FlowDoc, 'nodes' | 'variables'>): Set<string> {
   const names = new Set(doc.variables.filter((v) => v.value !== '').map((v) => v.key))
   for (const n of doc.nodes) {
-    if (n.data.kind === 'request') for (const s of n.data.saves) names.add(s.variable)
+    for (const name of savedNames(n.data)) names.add(name)
     if (n.data.kind === 'loop') names.add(n.data.item || 'item').add('index')
   }
   return names
@@ -123,7 +133,7 @@ export function suggestVariables(doc: Pick<FlowDoc, 'nodes' | 'variables'>, quer
   const add = (s: Suggestion) => { if (s.name && !(all.get(s.name)?.value || all.get(s.name)?.from)) all.set(s.name, s) }
   for (const v of doc.variables) add({ name: v.key, value: v.secret && v.value ? '••••••' : v.value })
   for (const n of doc.nodes) {
-    if (n.data.kind === 'request') for (const s of n.data.saves) add({ name: s.variable, from: n.data.name })
+    if (n.data.kind !== 'start') for (const name of savedNames(n.data)) add({ name, from: n.data.name })
     if (n.data.kind === 'loop') for (const name of [n.data.item || 'item', 'index']) add({ name, from: n.data.name })
   }
   for (const name of doc.nodes.flatMap((n) => usedVariables(n.data))) if (!all.has(name) && name !== editing) add({ name })

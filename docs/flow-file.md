@@ -97,10 +97,30 @@ Log in, save the token, then use it to create an order.
 | `condition` | `left`, `op`, `right`, such as `"{{status}}"`, `"eq"`, `"paid"` | `true`, `false` |
 | `loop` | `mode` (`count` or `list`), `source`, `item` | `each`, `done` |
 | `delay` | `ms`, as text: `"500"` | `done` |
+| `flow` | `flowId`, `inputs`, `saves`, see [Run another flow](#run-another-flow) | `success`, `fail` |
 
 A loop runs what follows `each` once per item, then follows `done`. `source` is a count such as `"3"`, or a list such as `"{{orders}}"` or `"a, b, c"`. Inside the loop, `item` names the variable with the current item (`{{item.id}}`), and `{{index}}` starts at 0. A loop runs at most 1000 times.
 
 A failed request marks the whole run as failed, even when its `fail` port is connected. To expect an error, check for it: a status check `eq` `401` makes the request succeed.
+
+## Run another flow
+
+Use a `flow` block only for steps that several flows share, such as a login. Otherwise, put the requests in the flow itself.
+
+```json
+{ "kind": "flow", "name": "Log in as admin", "flowId": "login",
+  "inputs": [{ "id": "i1", "variable": "email", "value": "{{adminEmail}}" }],
+  "saves": [{ "id": "s1", "variable": "adminToken", "from": "accessToken" }] }
+```
+
+- `flowId` is a key of `flows` in the main `doc`: `"flows": { "login": { "name": "Log in", "doc": { … } } }`. Each `doc` there has its own `nodes`, `edges`, `variables` and `parallel`. A flow in `flows` can run others, but all of them are listed in the main `doc`.
+- The other flow starts with its own `variables`, and with `inputs` instead of the ones they name. It sees no other variables of the flow that runs it.
+- Only the values in `saves` come back. `from` is the name in the other flow, and `variable` the name here. If there is no such value, the block fails.
+- Cookies are shared, so a login with a session cookie needs no `saves`.
+- When any step of the other flow fails, the block follows `fail`.
+- Flows must not run each other in a circle.
+
+On import, each flow in `flows` becomes a collection of its own. One from an exported file that is already there, with the same id, is used as it is and is not changed. In a file for the app or for MCP, `flowId` can also be the id of a flow that is already there. Leave it out of `flows` then. The command line only knows what is in the file.
 
 ## Requests
 
@@ -125,7 +145,7 @@ A failed request marks the whole run as failed, even when its `fail` port is con
 ## Variables
 
 - Use them as `{{name}}` in URLs, query, headers, bodies, check values, and the fields of the other blocks. Do not use them in the `path` of a check or save.
-- A variable comes from `variables`, from a save in a block that runs earlier, or from a loop.
+- A variable comes from `variables`, from a save in a request or `flow` block that runs earlier, or from a loop.
 - Add everything the user must provide to `variables`. Give keys, tokens and passwords `"secret": true` and an empty value. Never put a real secret in the file.
 - A variable can have other values for environments: `"values": { "Staging": "https://staging.example.com" }`, next to `value`, which is the default. Add them only when the user names the environments. Leave them out for secrets.
 - `baseUrl` includes `http://` or `https://` and has no slash at the end.

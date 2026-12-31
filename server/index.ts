@@ -2,16 +2,17 @@ import { createReadStream, existsSync, statSync } from 'node:fs'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { extname, join, normalize, sep } from 'node:path'
 import type { Cookie } from '../shared/cookies.ts'
-import { environmentProblem, runVariables } from '../shared/environments.ts'
+import { environmentProblem } from '../shared/environments.ts'
 import { runFlow } from '../shared/engine.ts'
 import { checkRows, redactRun, runRows } from '../shared/rows.ts'
-import { exportFlow, importFlow, replaceFlow, unpackFlow } from '../shared/flowfile.ts'
+import { exportFlow, importFlow, replaceFlow } from '../shared/flowfile.ts'
+import { allVariables, circleProblem, flowLinks, withFlows } from '../shared/flows.ts'
 import { editLibrary, findTwin, keepEdits, relink, replacedBySpec, type LibraryEdit } from '../shared/library.ts'
 import { parseOpenApi } from '../shared/openapi.ts'
 import { parsePostman } from '../shared/postman.ts'
 import { report, type ReportFormat } from '../shared/report.ts'
-import { previewSync, syncFlow, withContracts } from '../shared/sync.ts'
-import type { Environment, Flow, Row, RunEvent, Variable } from '../shared/types.ts'
+import { prepareRun, previewSync, syncFlow, withContracts } from '../shared/sync.ts'
+import type { Environment, Flow, FlowDoc, Row, RunEvent, Variable } from '../shared/types.ts'
 import { errorMessage, folderPath, startDoc, uid } from '../shared/util.ts'
 import { validateFlow } from '../shared/validate.ts'
 import { openStore } from './db.ts'
@@ -139,29 +140,38 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     case 'DELETE flows/:id': return store.remove(id), reply({ ok: true })
     case 'GET flows/:id/export': {
       const f = need(store.flow(id))
-      return download(`${f.name.replace(/[\\/:*?"<>|]/g, '-')}.json`, 'application/json', exportFlow({ ...f, doc: withContracts(f.doc, store.collections()) }, store.collections(), store.globals(), store.environments()))
+      const collections = store.collections()
+      const prepare = (d: FlowDoc) => withContracts(d, collections)
+      const doc = withFlows(prepare(f.doc), store.flow, prepare)
+      const circle = circleProblem(doc)
+      if (circle) throw new HttpError(422, circle)
+      return download(`${f.name.replace(/[\\/:*?"<>|]/g, '-')}.json`, 'application/json', exportFlow({ ...f, doc }, collections, store.globals(), store.environments()))
     }
+    case 'GET flows/:id/links': return reply(flowLinks(id, store.flows(), store.globals(), url.searchParams.get('environment') ?? ''))
     case 'GET flows/:id/runs': return reply(store.runs(id))
     case 'GET flows/:id/responses': return reply(store.responses(id))
     case 'DELETE flows/:id/runs': return store.deleteRuns(id), reply({ ok: true })
     case 'POST flow-import': {
       const { text, collectionId } = await body()
-      const { broken, errors } = validateFlow(String(text), store.globals())
+      const { broken, errors } = validateFlow(String(text), store.globals(), store.flowList())
       if (broken) throw new HttpError(422, errors[0])
-      const given = store.adoptEnvironments(importFlow(String(text)))
-      if (collectionId) {
-        const { id: into, sourceUrl, updatedAt: _, ...old } = need(store.collection(String(collectionId)))
-        const current = need(store.flow(need(store.flowList().find((f) => f.collectionId === into)).id))
+      const file = importFlow(String(text))
+      if (!collectionId) return reply(store.transaction(() => store.addImported(store.addInnerFlows(file).flow)))
+      const { id: into, sourceUrl, updatedAt: _, ...old } = need(store.collection(String(collectionId)))
+      const current = need(store.flow(need(store.flowList().find((f) => f.collectionId === into)).id))
+      return reply(store.transaction(() => {
+        const given = store.adoptEnvironments(store.addInnerFlows(file).flow)
         const { flow, ops, schemas } = replaceFlow(current, { ...old, id: into, sourceUrl, updatedAt: '' }, given)
-        store.transaction(() => { store.saveCollection({ ...old, ops, schemas }, sourceUrl, into); store.saveFlow(flow) })
-        return reply(flow)
-      }
-      const id = uid()
-      const { flow, content } = unpackFlow({ ...given, name: store.freeName(given.name) }, id)
-      return reply(store.create(flow, content, null, '', id))
+        store.saveCollection({ ...old, ops, schemas }, sourceUrl, into)
+        store.saveFlow(flow)
+        // The file may run a flow that is here and runs this one.
+        const circle = circleProblem(withFlows(flow.doc, store.flow))
+        if (circle) throw new HttpError(422, circle)
+        return flow
+      }))
     }
     // Takes the file itself, so an agent in another project can check its work.
-    case 'POST flow-validate': return reply(validateFlow((await readBody(req)).toString(), store.globals()))
+    case 'POST flow-validate': return reply(validateFlow((await readBody(req)).toString(), store.globals(), store.flowList()))
     case 'POST flows/:id/run': {
       const { only, vars, cookies, environment: envId = '', rows } = (await body()) as { only?: string; vars?: Record<string, unknown>; cookies?: Cookie[]; environment?: string; rows?: Row[] }
       if (rows) try { checkRows(rows) } catch (e) { throw new HttpError(400, errorMessage(e)) }
@@ -169,7 +179,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       const environment = store.environments().find((e) => e.id === envId)
       // Falling back to the default values here could send requests to the wrong server.
       if (envId && !environment) throw new HttpError(404, 'That environment no longer exists. Reload the page and choose another one.')
-      const doc = { ...withContracts(flow.doc, store.collections()), variables: runVariables(flow.doc.variables, store.globals(), envId) }
+      const doc = prepareRun(flow.doc, { find: store.flow, collections: store.collections(), globals: store.globals(), environment: envId })
       const abort = new AbortController()
       res.on('close', () => abort.abort(new Error('Stopped')))
       res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' })
@@ -179,7 +189,7 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       // The flow may have been deleted while it was running.
       let runId: string | undefined
       if (store.flow(id)) {
-        const safe = redactRun(result, doc.variables, vars)
+        const safe = redactRun(result, allVariables(doc), vars)
         if (only) store.keepResponses(flow, safe)
         else runId = store.saveRun(flow, safe, 'app')
       }

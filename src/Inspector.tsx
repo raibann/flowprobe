@@ -1,21 +1,22 @@
-import { AlignLeftIcon, CheckIcon, CopyIcon, Trash2Icon, XIcon } from 'lucide-react'
+import { AlignLeftIcon, CheckIcon, CopyIcon, SquareArrowOutUpRightIcon, Trash2Icon, XIcon } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
 import { Button } from '@/components/ui/button'
 import { Checkbox } from '@/components/ui/checkbox'
 import { Input } from '@/components/ui/input'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs'
 import { cn } from '@/lib/utils'
-import type { Body, Check, NodeData, Op, RequestData, RequestSpec, Responses, Save, Step } from '../shared/types.ts'
+import type { Body, Check, FlowData, NodeData, Op, RequestData, RequestSpec, Responses, Save, Step } from '../shared/types.ts'
 import type { CookieChange } from '../shared/cookies.ts'
 import { checkedStatuses, responseFor } from '../shared/contract.ts'
 import { MAX_TRIES, MAX_WAIT } from '../shared/engine.ts'
+import { keepAll, setInput, type FlowLinks } from '../shared/flows.ts'
 import { badLine, formatJson } from '../shared/json.ts'
 import { linkedOp } from '../shared/sync.ts'
-import { uid } from '../shared/util.ts'
+import { stepName, uid } from '../shared/util.ts'
 import { AddButton, Choice, Code, Heading, IconButton, KVEditor, Labeled, Note, Problem, ResizeHandle, confirmDeleteBlocks, methodColor, mono, ms } from './controls.tsx'
 import { CodeArea, CodeInput, Highlight } from './highlight.tsx'
 import { dateTime, t, translated, type Key } from './i18n.ts'
-import { attempt, duplicate, notify, patch, removeNode, run, useStore } from './store.ts'
+import { attempt, duplicate, loadLinks, notify, openFlow, patch, removeNode, run, useStore } from './store.ts'
 
 const OPS: [Op, Key][] = [['eq', 'equals'], ['neq', 'does not equal'], ['contains', 'contains'], ['exists', 'exists'], ['missing', 'is missing'], ['lt', 'is less than'], ['gt', 'is greater than'], ['matches', 'matches regex']]
 const METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'HEAD', 'OPTIONS'].map((m) => [m, m] as const)
@@ -50,12 +51,12 @@ export function Inspector() {
         <IconButton icon={Trash2Icon} label={t('Delete block')} onClick={async () => { if (await confirmDeleteBlocks([data.name])) removeNode(id) }} />
         <IconButton icon={XIcon} label={t('Close settings')} onClick={() => useStore.setState((s) => ({ selected: null, nodes: s.nodes.map((n) => ({ ...n, selected: false })) }))} />
       </header>
-      {data.kind === 'request' ? <RequestEditor key={id} id={id} data={data} running={running} /> : <LogicEditor id={id} data={data} />}
+      {data.kind === 'request' ? <RequestEditor key={id} id={id} data={data} running={running} /> : data.kind === 'flow' ? <FlowEditor key={id} id={id} data={data} /> : <LogicEditor id={id} data={data} />}
     </aside>
   )
 }
 
-function LogicEditor({ id, data }: { id: string; data: Exclude<NodeData, { kind: 'start' } | RequestData> }) {
+function LogicEditor({ id, data }: { id: string; data: Exclude<NodeData, { kind: 'start' } | RequestData | FlowData> }) {
   const step = useStore((s) => s.steps.findLast((x) => x.nodeId === id))
   return (
     <div className={pane}>
@@ -73,6 +74,87 @@ function LogicEditor({ id, data }: { id: string; data: Exclude<NodeData, { kind:
       {step?.detail && <Note>{t('Last run: %detail', { detail: step.detail })}</Note>}
       {step?.error && <Problem>{step.error}</Problem>}
     </div>
+  )
+}
+
+function FlowEditor({ id, data }: { id: string; data: FlowData }) {
+  const open = useStore((s) => s.id)
+  const environment = useStore((s) => s.environment)
+  const flows = useStore((s) => s.flows)
+  const steps = useStore((s) => s.steps)
+  const openStep = useStore((s) => s.openStep)
+  const [links, setLinks] = useState<FlowLinks | null>(null)
+  useEffect(() => {
+    let current = true
+    void attempt(async () => {
+      const next = await loadLinks()
+      if (current) setLinks(next)
+    })
+    return () => { current = false }
+  }, [open, environment])
+  const name = flows.find((f) => f.id === data.flowId)?.name
+  const target = links?.flows.find((f) => f.id === data.flowId)
+  const edit = (change: Partial<FlowData>) => patch<FlowData>(id, change)
+  const choose = (flowId: string) => {
+    const next = links!.flows.find((f) => f.id === flowId)!
+    // The name follows the flow until someone types another one.
+    const named = data.name !== 'Flow' && data.name !== name
+    edit({ flowId, inputs: [], saves: keepAll(next.outputs, uid), ...(!named && { name: next.name }) })
+  }
+  const known = target?.inputs ?? []
+  const inputs = [...known, ...data.inputs.filter((i) => !known.some((k) => k.name === i.variable)).map((i) => ({ name: i.variable, value: undefined, secret: false, set: false }))]
+  const saves = (i: number, change: Partial<FlowData['saves'][number]>) => edit({ saves: data.saves.map((s, j) => (j === i ? { ...s, ...change } : s)) })
+  const own = steps.findLast((s) => s.nodeId === id)
+  const inner = steps.filter((s) => s.inside?.nodeId === id)
+  return (
+    <div className={pane}>
+      <Labeled label={t('Flow to run')} hint={t('Flows that run this one are not listed, because they would never end.')}>{(f) => (
+        <div className="flex items-center gap-1">
+          <Choice id={f} className="w-0 flex-1" value={target ? data.flowId : ''} placeholder={name ?? t('Choose a flow')} options={links?.flows.map((x) => [x.id, x.name] as const) ?? []} onChange={choose} />
+          {name !== undefined && <IconButton icon={SquareArrowOutUpRightIcon} label={t('Open this flow')} onClick={() => void attempt(() => openFlow(data.flowId))} />}
+        </div>
+      )}</Labeled>
+      {data.flowId && name === undefined && <Problem>{t('The flow that this block runs was deleted. Choose another one.')}</Problem>}
+      {links && name !== undefined && !target && <Problem>{t('This flow also runs the one you have open, so they would never end. Choose another one.')}</Problem>}
+      {data.flowId && <>
+        <Heading>{t('Values it starts with')}</Heading>
+        <Note>{t('Leave a value empty to use the one that the flow has itself. Cookies are shared with it.')}</Note>
+        {inputs.map((v) => (
+          <Labeled key={v.name} label={v.name}>{(f) => <CodeInput id={f} value={data.inputs.find((i) => i.variable === v.name)?.value ?? ''} placeholder={v.set ? (v.secret ? '••••••' : v.value) : t('not set')} onChange={(value) => edit({ inputs: setInput(data.inputs, v.name, value, uid()) })} />}</Labeled>
+        ))}
+        <Heading>{t('Values to keep')}</Heading>
+        <Note>{t('Later blocks can use these as {{name}}. Type another name if this flow already uses it for something else.')}</Note>
+        {data.saves.map((s, i) => (
+          <Rule key={s.id} label={t('Remove saved variable')} onRemove={() => edit({ saves: data.saves.filter((_, j) => j !== i) })}>
+            <Input className={cn(mono, 'text-variable')} value={s.variable} aria-label={t('Variable name')} placeholder="accessToken" onChange={(e) => saves(i, { variable: e.target.value.trim() })} />
+            <Choice label={t('Take from')} value={s.from} options={[...new Set([s.from, ...(target?.outputs ?? [])])].filter(Boolean).map((x) => [x, t('From %name', { name: x })] as const)} onChange={(from) => saves(i, { from })} />
+          </Rule>
+        ))}
+        {target && target.outputs.length > 0 && <AddButton onClick={() => { const from = target.outputs.find((x) => !data.saves.some((s) => s.from === x)) ?? target.outputs[0]; edit({ saves: [...data.saves, { id: uid(), variable: from, from }] }) }}>{t('Save a value')}</AddButton>}
+      </>}
+      {own?.error && <Problem>{own.error}</Problem>}
+      {inner.length > 0 && <>
+        <Heading>{t('Steps in the last run')}</Heading>
+        {inner.map((s) => <InnerStep key={s.id} step={s} open={s.id === openStep} />)}
+      </>}
+    </div>
+  )
+}
+
+/** A step of the flow that a block ran. The first name in its path is that block itself. */
+function InnerStep({ step, open }: { step: Step; open: boolean }) {
+  const box = useRef<HTMLDetailsElement>(null)
+  useEffect(() => {
+    if (!open || !box.current) return
+    box.current.open = true
+    box.current.scrollIntoView({ block: 'nearest' })
+  }, [open])
+  const label = stepName({ ...step, inside: { nodeId: '', path: step.inside!.path.slice(1) } })
+  return (
+    <details ref={box} className="rounded-lg border px-2.5 py-1.5 text-sm">
+      <summary className="cursor-pointer wrap-anywhere"><b className={step.status === 'fail' ? 'text-destructive' : step.status === 'success' ? 'text-success' : 'text-primary'}>{step.status === 'fail' ? '✗' : step.status === 'success' ? '✓' : '•'}</b> {label}{step.iteration ? ` [${step.iteration}]` : ''}</summary>
+      <div className="flex flex-col gap-3 pt-2"><Response steps={[step]} /></div>
+    </details>
   )
 }
 

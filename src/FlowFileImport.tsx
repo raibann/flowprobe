@@ -3,16 +3,16 @@ import { Button } from '@/components/ui/button'
 import { DialogFooter } from '@/components/ui/dialog'
 import { cn } from '@/lib/utils'
 import type { Collection } from '../shared/types.ts'
-import { importFlow } from '../shared/flowfile.ts'
+import { importFlow, splitFlows } from '../shared/flowfile.ts'
 import { findTwin } from '../shared/library.ts'
 import { errorMessage } from '../shared/util.ts'
 import { validateFlow, type Problems } from '../shared/validate.ts'
 import { api } from './api.ts'
-import { FileDrop, Heading, IntoChoice, Problem } from './controls.tsx'
+import { FileDrop, Heading, IntoChoice, Note, Problem } from './controls.tsx'
 import { t } from './i18n.ts'
 import { addFlow, flush, notify, replaceBlocks, useStore } from './store.ts'
 
-type Picked = Problems & { file: string; text: string; name: string; requests: number; twin?: { id: string; collectionId: string; name: string; blocks: number } }
+type Picked = Problems & { file: string; text: string; name: string; requests: number; /** Names of other flows in the file: those that are new, and those that are here already. */ added: string[]; used: string[]; twin?: { id: string; collectionId: string; name: string; blocks: number } }
 
 /** Takes a flow file by drag and drop or from the file window, and shows what is wrong with it before it is added. `into` is the collection it was opened from. */
 export function FlowFileImport({ into, onClose }: { into?: Collection; onClose: () => void }) {
@@ -25,17 +25,19 @@ export function FlowFileImport({ into, onClose }: { into?: Collection; onClose: 
     setError('')
     try {
       const text = await f.text()
-      const problems = validateFlow(text, useStore.getState().globals)
+      const problems = validateFlow(text, useStore.getState().globals, useStore.getState().flows)
       const flow = problems.broken ? undefined : importFlow(text)
       const requests = flow?.doc.nodes.flatMap((n) => (n.data.kind === 'request' ? [n.data.request] : [])) ?? []
       const { collections, flows } = useStore.getState()
+      const inner = flow && splitFlows(flow, (id) => flows.some((f) => f.id === id))
+      const [added, used] = [inner?.added.map((f) => f.name) ?? [], flows.filter((f) => inner?.used.includes(f.id)).map((f) => f.name)]
       const found = flow && findTwin(requests, { name: flow.name }, into ? [into] : collections, flows)
       const home = flow && into ? flows.find((f) => f.collectionId === into.id) : found?.flow
       if (home) await flush(home.id)
       const blocks = home ? (await api.flow(home.id)).doc.nodes.filter((n) => n.type !== 'start').length : 0
       // Blocks are only replaced by default when this looks like a newer version of the same flow.
       setUpdate(Boolean(home) && (!blocks || Boolean(found?.sameName && found.part >= 0.5)))
-      setPicked({ ...problems, file: f.name, text, name: flow?.name ?? '', requests: requests.length, twin: home && { id: home.id, collectionId: home.collectionId, name: home.name, blocks } })
+      setPicked({ ...problems, file: f.name, text, name: flow?.name ?? '', requests: requests.length, added, used, twin: home && { id: home.id, collectionId: home.collectionId, name: home.name, blocks } })
     } catch (e) { setError(errorMessage(e)) }
   }
   const add = async () => {
@@ -58,6 +60,8 @@ export function FlowFileImport({ into, onClose }: { into?: Collection; onClose: 
         hint={!picked ? t('A .json file exported from Flowprobe or written by an AI agent') : picked.broken ? t('Choose another file') : t('%name has %n requests.', { name: picked.name, n: picked.requests })} />
       {picked?.twin && <IntoChoice name={picked.twin.name} update={update} disabled={busy} onChange={setUpdate} {...(into && { title: t('Where should it go?'), other: t('Leaves %name as it is.', { name: picked.twin.name }) })}
         note={picked.twin.blocks ? t('Replaces its %n blocks. Its requests and the values of its variables stay. Ctrl+Z brings the old blocks back.', { n: picked.twin.blocks }) : t('Adds the blocks to its empty flow and links them to its requests.')} />}
+      {picked && picked.added.length > 0 && <Note>{t('Also adds the flows that it runs: %list.', { list: picked.added.join(', ') })}</Note>}
+      {picked && picked.used.length > 0 && <Note>{t('It runs flows that you already have. They stay as they are: %list.', { list: picked.used.join(', ') })}</Note>}
       {picked && (picked.errors.length > 0 || picked.warnings.length > 0) && (
         <div className="flex max-h-[35vh] flex-col gap-3 overflow-y-auto">
           <List title={picked.broken ? t('This file cannot be imported') : t('Fix these before you run the flow')} list={picked.errors} bad />

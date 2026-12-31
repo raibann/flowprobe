@@ -20,6 +20,7 @@ export function redact(result: RunResult, variables: Variable[]): RunResult {
   for (const s of result.steps) for (const [k, v] of Object.entries(s.saved ?? {})) collect(k, v)
   // A cookie such as lang=en is no secret, and hiding "en" everywhere would make a result unreadable.
   for (const s of result.steps) for (const { name, value = '' } of s.cookies ?? []) if (value.length >= 16 || (value.length >= 4 && (SESSION_COOKIE.test(name) || isSecret(name)))) values.add(value)
+  for (const v of result.secrets ?? []) if (v.length >= 4) values.add(v)
   for (const v of [...values]) values.add(encodeURIComponent(v)).add(JSON.stringify(v).slice(1, -1))
   const ordered = [...values].sort((a, b) => b.length - a.length)
 
@@ -39,7 +40,7 @@ export function redact(result: RunResult, variables: Variable[]): RunResult {
     }
     return v
   }
-  const { cookies: _, ...kept } = result
+  const { cookies: _, secrets: __, ...kept } = result
   const trimmed = {
     ...kept,
     steps: result.steps.map((s) => {

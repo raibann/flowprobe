@@ -1,7 +1,7 @@
 import { runFlow, type RunOptions } from './engine.ts'
 import { redact } from './redact.ts'
 import { overall } from './report.ts'
-import { splitName, usedVariables } from './template.ts'
+import { namesIn, splitName } from './template.ts'
 import type { FlowDoc, Row, RowResult, RunEvent, RunResult, Variable } from './types.ts'
 
 /* A data file gives a flow different values for each run. Every row is one run, and its columns are variables. */
@@ -88,12 +88,9 @@ function cells(text: string): string[][] {
 
 export const columnsOf = (rows: Row[]) => [...new Set(rows.flatMap((r) => Object.keys(r)))]
 
-/** Columns that no block uses. Often the name is misspelled. */
-export function unusedColumns(rows: Row[], docs: Pick<FlowDoc, 'nodes' | 'variables'>[]): string[] {
-  const used = new Set(docs.flatMap((d) => [
-    ...d.nodes.flatMap((n) => usedVariables(n.data)),
-    ...d.variables.flatMap((v) => [v.value, ...Object.values(v.values ?? {})]).flatMap((ms) => usedVariables({ kind: 'delay', name: '', ms })),
-  ]))
+/** Columns that no block uses. Often the name is misspelled. `more` are names that are used elsewhere. */
+export function unusedColumns(rows: Row[], docs: Pick<FlowDoc, 'nodes' | 'variables'>[], more: string[] = []): string[] {
+  const used = new Set([...docs.flatMap(namesIn), ...more])
   return columnsOf(rows).filter((c) => !used.has(splitName(c)[0]))
 }
 

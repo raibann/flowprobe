@@ -34,12 +34,12 @@ export const AddButton = ({ children, ...rest }: ComponentProps<typeof Button>) 
   <Button type="button" variant="ghost" size="sm" className="self-start text-muted-foreground" {...rest}><PlusIcon />{children}</Button>
 )
 
-export function Choice<T extends string>({ value, onChange, options, label, className, id, size, color }: {
-  value: T; onChange: (v: T) => void; options: readonly (readonly [T, string])[]; label?: string; className?: string; id?: string; size?: 'sm' | 'default'; color?: (v: T) => string
+export function Choice<T extends string>({ value, onChange, options, label, className, id, size, color, placeholder }: {
+  value: T; onChange: (v: T) => void; options: readonly (readonly [T, string])[]; label?: string; className?: string; id?: string; size?: 'sm' | 'default'; color?: (v: T) => string; placeholder?: string
 }) {
   return (
     <Select value={value} onValueChange={(v) => onChange(v as T)}>
-      <SelectTrigger id={id} aria-label={label} size={size} className={className}><SelectValue /></SelectTrigger>
+      <SelectTrigger id={id} aria-label={label} size={size} className={className}><SelectValue placeholder={placeholder} /></SelectTrigger>
       <SelectContent position="popper">{options.map(([v, text]) => <SelectItem key={v} value={v}>{color ? <span className={cn('font-mono text-xs font-semibold', color(v))}>{text}</span> : text}</SelectItem>)}</SelectContent>
     </Select>
   )

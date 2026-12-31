@@ -1,6 +1,8 @@
 import { joinSchemas, responseChanges, usedSchemas } from './contract.ts'
+import { runVariables } from './environments.ts'
 import { callsEndpoint, endpoint } from './flowfile.ts'
-import type { Collection, Flow, FlowDoc, FlowNode, ImportedCollection, ImportedOp, KV, OpChange, RequestData, RequestSpec, Responses, Schemas, SyncPreview } from './types.ts'
+import { includedFlow, withFlows } from './flows.ts'
+import type { Collection, Flow, FlowDoc, FlowNode, IncludedFlow, ImportedCollection, ImportedOp, KV, OpChange, RequestData, RequestSpec, Responses, Schemas, SyncPreview, Variable } from './types.ts'
 
 const parseObject = (text: string): Record<string, unknown> | undefined => {
   try {
@@ -150,6 +152,16 @@ export function withContracts(doc: FlowDoc, collections: Collection[]): FlowDoc 
   if (!found.size) return doc
   const nodes = doc.nodes.map((n) => (n.data.kind === 'request' && found.has(n.id) ? { ...n, data: { ...n.data, responses: found.get(n.id) } } : n))
   return { ...doc, nodes, schemas }
+}
+
+type RunSetup = { find?: (id: string) => IncludedFlow | undefined; collections?: Collection[]; globals?: Variable[]; environment?: string }
+/**
+ * Everything a run needs: the flows that the blocks run, what the specs say, and the values of the variables for one
+ * environment. Without `find`, the other flows come from the doc itself, as in a flow file.
+ */
+export function prepareRun(doc: FlowDoc, { find = (id) => includedFlow(doc, id), collections = [], globals = [], environment = '' }: RunSetup): FlowDoc {
+  const prepare = (d: FlowDoc): FlowDoc => ({ ...withContracts(d, collections), variables: runVariables(d.variables, globals, environment) })
+  return withFlows(prepare(doc), find, prepare)
 }
 
 /** Updates every block linked to the collection. Returns undefined when the flow is unaffected. */

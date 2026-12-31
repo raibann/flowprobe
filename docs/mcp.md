@@ -52,7 +52,7 @@ Reload Flowprobe in the browser to see the new flow. Set the variables that are 
 | `get_flow` | Returns a flow, without secret values | Reads |
 | `get_flow_format` | Explains the [flow file format](./flow-file) | Reads |
 | `validate_flow` | Checks a flow, and sends nothing | Reads |
-| `create_flow` | Adds a flow as a new collection | Adds |
+| `create_flow` | Adds a flow as a new collection, with the flows it runs that are not there yet | Adds |
 | `list_environments` | Lists the names of the environments | Reads |
 | `run_flow` | Runs a flow, with an environment if you name one, and returns the result of each step | **Sends real requests** |
 | `list_runs` | Lists the latest runs of a flow | Reads |

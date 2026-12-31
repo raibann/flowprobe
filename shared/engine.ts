@@ -1,7 +1,9 @@
 import { checkContract } from './contract.ts'
 import { CookieJar, type Cookie } from './cookies.ts'
-import type { Check, CheckResult, FlowDoc, FlowNode, Op, PreparedRequest, RequestData, ResponseData, RunEvent, RunResult, Sender, Step } from './types.ts'
-import { evaluate, render, renderJson, type Vars } from './template.ts'
+import { circleProblem, includedFlow } from './flows.ts'
+import { SENSITIVE } from './redact.ts'
+import type { Check, CheckResult, FlowData, FlowDoc, FlowNode, Op, PreparedRequest, RequestData, ResponseData, RunEvent, RunResult, Sender, Step } from './types.ts'
+import { evaluate, render, renderJson, splitName, type Vars } from './template.ts'
 import { display, errorMessage, getPath, uid } from './util.ts'
 
 const MAX_LOOP = 1000
@@ -129,14 +131,19 @@ const wait = (ms: number, signal: AbortSignal) =>
     signal.addEventListener('abort', stop, { once: true })
   })
 
-export async function runFlow({ doc, send, emit = () => {}, signal = new AbortController().signal, vars: overrides = {}, cookies, environment, only }: RunOptions): Promise<RunResult> {
-  const startedAt = new Date()
-  const t0 = performance.now()
-  const steps: Step[] = []
+const startValues = (doc: FlowDoc): Vars => Object.fromEntries(doc.variables.filter((v) => v.key && v.value !== '').map((v) => [v.key, v.value]))
+
+/** What a flow shares with the flows it runs. `flows` is the doc that holds them. */
+type Shared = { flows: FlowDoc; send: Sender; emit: (e: RunEvent) => void; signal: AbortSignal; overrides: Vars; session: CookieJar; steps: Step[]; secrets: Set<string> }
+/** Where a flow runs that a block started. `prefix` keeps the ids of its blocks apart from those on the canvas. */
+type Place = { prefix: string; inside?: Step['inside']; iteration?: string }
+
+/** Runs one flow and changes `globals`, its variables. Returns what stopped it from running, and the name of the first block that failed. */
+async function runDoc(doc: FlowDoc, globals: Vars, shared: Shared, place: Place = { prefix: '' }, only?: string): Promise<{ error?: string; failedAt?: string }> {
+  const { send, emit, signal, session, steps } = shared
   const nodes = new Map(doc.nodes.map((n) => [n.id, n]))
-  const globals: Vars = Object.fromEntries(doc.variables.filter((v) => v.key && v.value !== '').map((v) => [v.key, v.value]))
-  Object.assign(globals, overrides)
-  const session = new CookieJar(cookies)
+  let failedAt: string | undefined
+  let count = 0
 
   type Scope = { locals: Vars; seen: Set<string>; iteration?: string }
   const varsFor = (s: Scope): Vars => ({ ...globals, ...s.locals })
@@ -158,11 +165,13 @@ export async function runFlow({ doc, send, emit = () => {}, signal = new AbortCo
     const data = node.data
     if (data.kind === 'start') return follow(node.id, 'out', scope)
 
-    const step: Step = { id: uid(), nodeId: node.id, name: data.name, kind: data.kind, iteration: scope.iteration, status: 'running', durationMs: 0 }
+    const step: Step = { id: uid(), nodeId: place.prefix + node.id, name: data.name, kind: data.kind, ...(place.inside && { inside: place.inside }), iteration: scope.iteration, status: 'running', durationMs: 0 }
+    count++
     steps.push(step)
     emit({ type: 'step', step: { ...step } })
     const begun = performance.now()
     const finish = (status: 'success' | 'fail', port?: string) => {
+      if (status === 'fail') failedAt ??= data.name
       step.status = status
       step.port = port
       step.durationMs = Math.round(performance.now() - begun)
@@ -176,6 +185,9 @@ export async function runFlow({ doc, send, emit = () => {}, signal = new AbortCo
       if (data.kind === 'request') {
         await runRequest(data, step, vars)
         port = step.error || step.checks?.some((c) => !c.ok) ? 'fail' : 'success'
+      } else if (data.kind === 'flow') {
+        await runInner(node.id, data, step, vars)
+        port = 'success'
       } else if (data.kind === 'delay') {
         const ms = Number(render(data.ms, vars))
         if (!(ms >= 0 && ms <= MAX_WAIT)) throw new Error('The delay must be a number of milliseconds, up to one hour.')
@@ -196,8 +208,9 @@ export async function runFlow({ doc, send, emit = () => {}, signal = new AbortCo
       }
     } catch (e) {
       step.error = signal.aborted ? 'Stopped' : errorMessage(e)
-      finish('fail', data.kind === 'request' ? 'fail' : undefined)
-      if (data.kind === 'request' && !signal.aborted) await follow(node.id, 'fail', scope)
+      const hasFail = data.kind === 'request' || data.kind === 'flow'
+      finish('fail', hasFail ? 'fail' : undefined)
+      if (hasFail && !signal.aborted) await follow(node.id, 'fail', scope)
       return
     }
     finish(port === 'fail' ? 'fail' : 'success', port)
@@ -211,6 +224,38 @@ export async function runFlow({ doc, send, emit = () => {}, signal = new AbortCo
       }
     }
     if (!signal.aborted) await follow(node.id, port, scope)
+  }
+
+  /** Runs another flow with its own variables. It shares the cookies, and only the values in `saves` come back. */
+  async function runInner(id: string, data: FlowData, step: Step, vars: Vars) {
+    if (!data.flowId) throw new Error('Open the block and choose the flow it runs.')
+    const flow = includedFlow(shared.flows, data.flowId)
+    if (!flow) throw new Error('The flow that this block runs no longer exists. Open the block and choose another one.')
+    step.detail = `Ran the flow "${flow.name}"`
+    const values: Vars = { ...startValues(flow.doc), ...shared.overrides }
+    const isSecret = (name: string) => SENSITIVE.test(name) || flow.doc.variables.some((v) => v.key === name && v.secret)
+    const hide = (name: string, value: unknown) => { if (typeof value === 'string' && isSecret(name)) shared.secrets.add(value) }
+    for (const i of data.inputs) {
+      if (!i.variable) continue
+      const value = evaluate(i.value, vars)
+      hide(i.variable, value)
+      values[i.variable] = value
+    }
+    const inside = { nodeId: place.inside?.nodeId ?? id, path: [...(place.inside?.path ?? []), data.name] }
+    const end = await runDoc(flow.doc, values, shared, { prefix: `${place.prefix}${id}/`, inside, iteration: step.iteration })
+    signal.throwIfAborted()
+    if (end.error) throw new Error(`The flow "${flow.name}" could not run: ${end.error}`)
+    if (end.failedAt !== undefined) throw new Error(`The flow "${flow.name}" failed at "${end.failedAt}".`)
+    const saved: Vars = {}
+    for (const s of data.saves) {
+      if (!s.variable) continue
+      let value: unknown
+      try { value = evaluate(`{{${s.from.trim() || 'nothing'}}}`, values) } catch { throw new Error(`Could not save "${s.variable}": the flow "${flow.name}" has no value for "${s.from}".`) }
+      hide(splitName(s.from)[0], value)
+      saved[s.variable] = value
+    }
+    Object.assign(globals, saved)
+    step.saved = saved
   }
 
   async function runRequest(data: RequestData, step: Step, vars: Vars) {
@@ -278,7 +323,7 @@ export async function runFlow({ doc, send, emit = () => {}, signal = new AbortCo
   }
 
   let error: string | undefined
-  const root: Scope = { locals: {}, seen: new Set() }
+  const root: Scope = { locals: {}, seen: new Set(), iteration: place.iteration }
   const cycle = findCycle(doc)
   if (only) {
     const n = nodes.get(only)
@@ -289,13 +334,30 @@ export async function runFlow({ doc, send, emit = () => {}, signal = new AbortCo
   } else {
     const start = doc.nodes.find((n) => n.type === 'start')
     if (start) await runNode(start, root)
-    if (!steps.length && !signal.aborted) error = 'Nothing is connected to Start.'
+    if (!count && !signal.aborted) error = 'Nothing is connected to Start.'
   }
+  return { error, failedAt }
+}
+
+export async function runFlow({ doc, send, emit = () => {}, signal = new AbortController().signal, vars: overrides = {}, cookies, environment, only }: RunOptions): Promise<RunResult> {
+  const startedAt = new Date()
+  const t0 = performance.now()
+  const steps: Step[] = []
+  const secrets = new Set<string>()
+  const globals: Vars = { ...startValues(doc), ...overrides }
+  const session = new CookieJar(cookies)
+  // A single block is run with the values that this flow saved before. They are not meant for other flows.
+  const shared: Shared = { flows: doc, send, emit, signal, overrides: only ? {} : overrides, session, steps, secrets }
+  const single = only ? doc.nodes.find((n) => n.id === only) : undefined
+  // Checked before anything is sent.
+  const circle = only && single?.data.kind !== 'flow' ? undefined : circleProblem(doc)
+  const { error } = circle ? { error: circle } : await runDoc(doc, globals, shared, undefined, only)
 
   const failed = error || steps.some((s) => s.status === 'fail')
   const result: RunResult = {
     status: signal.aborted ? 'stopped' : failed ? 'failed' : 'passed',
     ...(environment && { environment }), error, startedAt: startedAt.toISOString(), durationMs: Math.round(performance.now() - t0), steps, variables: globals, cookies: session.all(),
+    ...(secrets.size && { secrets: [...secrets] }),
   }
   return result
 }

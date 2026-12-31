@@ -3,6 +3,7 @@
 ## Flows
 
 - Request, Condition, Loop and Delay blocks on a canvas
+- Flow blocks that run another flow, so steps such as a login are built only once
 - Success and Fail paths for every request
 - Branches that run in order, or in parallel
 - One click lines up all blocks without changing the order they run in
@@ -48,3 +49,39 @@ More in [Import and sync](./guide/import-and-sync).
 - An [MCP server](./mcp) that lets an AI app list, write, check and run flows
 - A ready-made prompt that lets an agent write a flow from your API's code. See [AI agent](./ai-agent).
 - A documented [flow file format](./flow-file), and a check that sends no requests
+
+## Features by version
+
+The version that added each main feature, newest first. The [changelog](https://github.com/raibann/flowprobe/blob/main/CHANGELOG.md) has the details, and what to know before you update.
+
+### 0.5.0
+
+- [Flow blocks](./guide/build-a-flow#run-another-flow) that run another flow
+
+### 0.4.0
+
+- [Data files](./guide/build-a-flow#run-with-a-data-file): one run for each row of a CSV or JSON file
+
+### 0.3.0
+
+- [Several flows at once](./guide/command-line#run-several-flows) from the command line
+- [API spec checks](./guide/build-a-flow#check-responses-against-the-api-spec) that can be turned off for a whole collection
+
+### 0.2.0
+
+- [Cookies](./guide/build-a-flow#log-in-with-cookies) kept between requests
+- [API spec checks](./guide/build-a-flow#check-responses-against-the-api-spec) on each response
+- [Environments](./guide/build-a-flow#use-environments), such as Staging and Production
+- [Retries](./guide/build-a-flow#wait-for-work-that-finishes-later) until the checks of a request pass
+
+### 0.1.0
+
+- [Flows](./guide/build-a-flow) with Request, Condition, Loop and Delay blocks
+- [Checks and saved values](./guide/build-a-flow#check-responses-and-save-values)
+- [Variables](./guide/build-a-flow#set-variables), including secret and global ones
+- [Import and sync](./guide/import-and-sync) for OpenAPI, Swagger and Postman, and import of cURL and flow files
+- Run history, and HTML, JUnit and JSON reports
+- [Command line](./guide/command-line) with exit codes for CI
+- [MCP server](./mcp) and a [prompt for AI agents](./ai-agent)
+- [Docker](./guide/docker) image and Compose file
+- English and Khmer

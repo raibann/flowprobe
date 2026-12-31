@@ -20,6 +20,7 @@ The bar at the bottom adds the other blocks:
 | Condition | Continues at True or False, depending on a value |
 | Loop | Repeats the blocks after Each, a number of times or once per item in a list |
 | Delay | Waits |
+| Flow | Runs another flow, such as a shared login |
 | Paste cURL | Turns a cURL command into a request |
 
 ## Set variables
@@ -92,6 +93,22 @@ Some APIs answer at once and finish the work later, such as a payment or an expo
 A request that gets no answer is also tried again. Each try sends the whole request, so be careful with one that creates something.
 
 ![Saving values from a response, with the interface in Khmer](../request.png)
+
+## Run another flow
+
+When several flows start with the same steps, such as a login, build those steps once as a flow of their own. Then add a **Flow** block to the others and choose it under **Flow to run**.
+
+- **Values it starts with** lists the variables of that flow. Leave one empty to use the value the flow has itself, or type another one, such as `{{email}}`. The flow does not see your other variables.
+- **Values to keep** lists what the flow saves, such as `accessToken`. Later blocks use it as `{{accessToken}}`. Remove what you do not need, or type another name. This way you can log in twice and keep an `adminToken` and a `userToken`.
+
+Good to know:
+
+- The flow uses the environment of the run, and global variables as usual. Columns of a data file and `--var` also set its variables, unless the block sets them.
+- Cookies are shared in both directions, so a login that sets a session cookie works without keeping any value.
+- If any step of the flow fails, the block fails, keeps no values and follows **Fail**.
+- The results, the history and reports show its steps as `Log in › POST login`. Click one in the results to see its request and response. The run is saved only for the flow you started.
+- You can rename the flow at any time. If you delete it, blocks that run it fail until you choose another one. Flowprobe names those flows before it deletes anything.
+- Flows cannot run each other in a circle. The list leaves out those that would, and a run that has one stops before it sends anything.
 
 ## How a flow runs
 

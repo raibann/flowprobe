@@ -1,9 +1,10 @@
 import type { RowResult, RunResult, Step } from './types.ts'
+import { stepName } from './util.ts'
 
 const esc = (s: unknown) =>
   String(s ?? '').replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f]/g, '').replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
 const problem = (s: Step) => s.error ?? s.checks?.filter((c) => !c.ok).map((c) => `${c.label} (got ${c.actual})`).join('; ') ?? ''
-const title = (s: Step) => (s.iteration ? `${s.name} [${s.iteration}]` : s.name)
+const title = (s: Step) => (s.iteration ? `${stepName(s)} [${s.iteration}]` : stepName(s))
 
 export type ReportFormat = 'json' | 'junit' | 'html'
 

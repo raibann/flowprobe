@@ -7,7 +7,7 @@ import type { Row } from '../shared/types.ts'
 import { errorMessage } from '../shared/util.ts'
 import { FileDrop, IconButton, Note, Problem, mono } from './controls.tsx'
 import { t } from './i18n.ts'
-import { run, useStore } from './store.ts'
+import { attempt, loadLinks, run, useStore } from './store.ts'
 
 /** Opens the data file dialog. The file stays chosen while the flow is loaded, so it can run again after a change. */
 export function DataRunButton() {
@@ -26,6 +26,9 @@ function DataRunDialog({ onClose }: { onClose: () => void }) {
   const globals = useStore((s) => s.globals)
   const [rows, setRows] = useState<Row[] | null>(null)
   const [error, setError] = useState('')
+  /** Used by the flows that blocks of this one run. Null until they are known, so no column is reported too early. */
+  const [inner, setInner] = useState<string[] | null>(null)
+  useEffect(() => { void attempt(async () => setInner((await loadLinks()).names)) }, [])
   const read = async (f: File): Promise<Row[] | null> => {
     setError('')
     try {
@@ -48,7 +51,7 @@ function DataRunDialog({ onClose }: { onClose: () => void }) {
     onClose()
     void run(undefined, next)
   }
-  const unused = rows ? unusedColumns(rows, [{ nodes, variables: [...variables, ...globals] }]) : []
+  const unused = rows && inner ? unusedColumns(rows, [{ nodes, variables: [...variables, ...globals] }], inner) : []
   return (
     <Dialog open onOpenChange={(open) => { if (!open) onClose() }}>
       <DialogContent className="sm:max-w-xl">

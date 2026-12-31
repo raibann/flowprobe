@@ -64,6 +64,7 @@ The buttons at the bottom left choose what dragging the empty canvas does. **Han
 - JSON bodies and responses are shown in color. **Format JSON** indents a body and keeps variables and long numbers exactly as written. A mistake is shown with its line number.
 - Any failed block marks the run as failed, even if its Fail port is connected. To test for an expected error, add a status check such as "equals 401".
 - If two branches lead to the same block, it runs once, when the first branch reaches it.
+- A **Flow** block runs another flow, such as a shared login. You choose the values it starts with and the ones to keep. Cookies are shared. Exported files include the flows they run.
 - Use variables as `{{name}}`. Set them under the `{ }` icon in the sidebar, for one collection or as global ones for all of them. A collection's own value wins over a global one: ones that still need a value are red, and the lock marks a value as secret. Type `{` in a field to pick one from a list: arrow keys and Enter, or a click. In every field they are pink, or red when nothing sets them. **Environments**, at the top right, give a variable another value for Staging, Production and so on. Built in: `{{$guid}}`, `{{$timestamp}}`, `{{$isoTimestamp}}`, `{{$randomInt}}`.
 
 ## Importing and syncing
@@ -170,7 +171,7 @@ docker compose up -d --build
 1. ចុចឈ្មោះបណ្ដុំ ដើម្បីបើកលំហូររបស់វាជាផ្ទាំង (tab)។
 2. ចុចសំណើ ឬអូសវាដាក់លើផ្ទាំងការងារ។ អ្នកក៏អាចប្រើសំណើពីបណ្ដុំផ្សេងបានដែរ។
 3. អូសខ្សែពី **ចាប់ផ្ដើម** ទៅសំណើទីមួយ រួចពី **ជោគជ័យ** ឬ **បរាជ័យ** ទៅប្លុកបន្ទាប់។
-4. ប្រើរបារខាងក្រោមដើម្បីបន្ថែម **លក្ខខណ្ឌ** **រង្វិលជុំ** **ពន្យារពេល** ឬ **បិទភ្ជាប់ cURL**។
+4. ប្រើរបារខាងក្រោមដើម្បីបន្ថែម **លក្ខខណ្ឌ** **រង្វិលជុំ** **ពន្យារពេល** **លំហូរ** ឬ **បិទភ្ជាប់ cURL**។
 
 ### 4. កំណត់អថេរ
 

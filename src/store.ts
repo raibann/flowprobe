@@ -24,6 +24,8 @@ type OpenFlow = {
   parallel: boolean
   selected: string | null
   steps: Step[]
+  /** The step of another flow that was picked in the results. Its block is selected then. */
+  openStep: string | null
   /** The last response of each request block, by block id. It stays until the block is sent again. */
   lastSent: Record<string, LastSent>
   summary: Summary | null
@@ -58,7 +60,7 @@ type State = OpenFlow & {
 
 const blank: OpenFlow = {
   id: '', name: '', nodes: [], edges: [], variables: [], parallel: false,
-  selected: null, steps: [], lastSent: {}, summary: null, rows: null, row: 0, rowCount: 0, dataFile: null, viewing: null, runId: null, running: null, runs: [], saving: 'saved', undo: [],
+  selected: null, steps: [], openStep: null, lastSent: {}, summary: null, rows: null, row: 0, rowCount: 0, dataFile: null, viewing: null, runId: null, running: null, runs: [], saving: 'saved', undo: [],
 }
 export const useStore = create<State>(() => ({ ...blank, ready: false, flows: [], collections: [], globals: [], environments: [], environment: '', tabs: [], parked: {} }))
 const set = useStore.setState
@@ -131,6 +133,13 @@ useStore.subscribe((s, p) => {
   clearTimeout(globalsTimer)
   globalsTimer = setTimeout(() => void attempt(flushGlobals), 600)
 })
+/** Saves everything that a run or an export of this flow can read, because it may run other flows that are open. */
+export const flushAll = (id = get().id) => Promise.all([flush(id), flushGlobals(), ...[get().id, ...Object.keys(get().parked)].filter((x) => x && x !== id).map((x) => attempt(() => flush(x)))])
+/** What the open flow can run, and what runs it. */
+export async function loadLinks(id = get().id) {
+  await flushAll(id)
+  return api.links(id, get().environment)
+}
 /** The variables the open flow runs with: its own and the global ones, for the chosen environment. */
 export function useAllVariables() {
   const own = useStore((s) => s.variables)
@@ -401,9 +410,9 @@ export async function run(only?: string, data?: Row[]) {
   let at = new Date().toISOString()
   /** The next step belongs to a new row. */
   let fresh = false
-  update(id, (s) => ({ running: controller, viewing: null, runId: only ? s.runId : null, steps: only ? s.steps.filter((x) => x.nodeId !== only) : [], summary: only ? s.summary : null, ...(!only && { rows: data ? [] : null, row: 0, rowCount: data?.length ?? 0 }) }))
+  update(id, (s) => ({ running: controller, viewing: null, runId: only ? s.runId : null, steps: only ? s.steps.filter((x) => (x.inside ?? x).nodeId !== only) : [], summary: only ? s.summary : null, ...(!only && { rows: data ? [] : null, row: 0, rowCount: data?.length ?? 0 }) }))
   try {
-    await Promise.all([flush(id), flushGlobals()])
+    await flushAll(id)
     // A single block can reuse values and cookies from the last live run, such as an access token. One from another environment must not be sent there.
     const { environment } = before
     const name = before.environments.find((e) => e.id === environment)?.name
