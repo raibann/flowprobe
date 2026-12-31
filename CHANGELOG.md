@@ -2,6 +2,12 @@
 
 What changed in each version of Flowprobe, newest first.
 
+## Unreleased
+
+### Added
+
+- API spec checks can be turned off for a whole collection, in its **⋯** menu.
+
 ## 0.2.0 (2026-12-30)
 
 ### Before you update

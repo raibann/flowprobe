@@ -257,6 +257,8 @@ const km = {
   'Field path': 'ផ្លូវទៅ field',
   'Header name': 'ឈ្មោះ header',
   'API spec': 'ឯកសារ API spec',
+  'Check responses against the API spec': 'ពិនិត្យចម្លើយតបធៀបនឹង API spec',
+  'Turned off for the whole collection. Turn it on again in the collection’s ⋯ menu.': 'បានបិទសម្រាប់បណ្ដុំទាំងមូល។ បើកវាវិញក្នុងម៉ឺនុយ ⋯ របស់បណ្ដុំ។',
   'Check the response against the API spec': 'ពិនិត្យចម្លើយតបធៀបនឹង API spec',
   'Compares fields, types and allowed values. The spec describes: %list.': 'ប្រៀបធៀបវាល ប្រភេទទិន្នន័យ និងតម្លៃដែលអនុញ្ញាត។ Spec ពិពណ៌នាអំពី៖ %list។',
   'No response schema is known for this request. If the spec has one, sync the collection.': 'មិនទាន់មាន schema នៃចម្លើយតបសម្រាប់សំណើនេះទេ។ បើ spec មាន សូមធ្វើសមកាលកម្មបណ្ដុំនេះ។',

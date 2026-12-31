@@ -124,6 +124,8 @@ export type ImportedCollection = {
   ops: ImportedOp[]
   /** The ones that `responses` of the requests refer to. */
   schemas?: Schemas
+  /** Does not compare the responses of any of its requests with the API spec. */
+  skipSpec?: boolean
   /** Kept so they can be restored, and stay away after a sync. */
   deleted?: ImportedOp[]
   warnings: string[]

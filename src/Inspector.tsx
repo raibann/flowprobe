@@ -86,6 +86,7 @@ function RequestEditor({ id, data, running }: { id: string; data: RequestData; r
   const earlier = !now.length && !viewing ? last : undefined
   const collections = useStore((s) => s.collections)
   const op = useMemo(() => linkedOp(data, collections), [data, collections])
+  const off = Boolean(collections.find((c) => c.id === data.ref?.collectionId)?.skipSpec)
   const fromSpec = op && !op.own && collections.some((c) => c.id === data.ref?.collectionId && c.kind === 'openapi')
   const r = data.request
   const edit = (change: Partial<RequestSpec>) => patch<RequestData>(id, { request: { ...r, ...change } })
@@ -121,9 +122,9 @@ function RequestEditor({ id, data, running }: { id: string; data: RequestData; r
           <span>{t('Send and keep cookies')}<small className="block text-xs text-muted-foreground">{t('Sends cookies that earlier responses set, as a browser does. Turn it off to test a request without a login.')}</small></span>
         </label>
       </TabsContent>
-      <TabsContent value="checks" className={cn(pane, 'border-t')}><Checks list={data.checks} onChange={(checks) => patch<RequestData>(id, { checks })} />{(op?.responses || fromSpec) && <SpecCheck responses={op.responses} skip={Boolean(data.skipSpec)} onChange={(skipSpec) => patch<RequestData>(id, { skipSpec })} />}<Retry value={data.retry} onChange={(retry) => patch<RequestData>(id, { retry })} /></TabsContent>
+      <TabsContent value="checks" className={cn(pane, 'border-t')}><Checks list={data.checks} onChange={(checks) => patch<RequestData>(id, { checks })} />{(op?.responses || fromSpec) && <SpecCheck responses={op.responses} skip={Boolean(data.skipSpec)} off={off} onChange={(skipSpec) => patch<RequestData>(id, { skipSpec })} />}<Retry value={data.retry} onChange={(retry) => patch<RequestData>(id, { retry })} /></TabsContent>
       <TabsContent value="saves" className={cn(pane, 'border-t')}><Saves list={data.saves} onChange={(saves) => patch<RequestData>(id, { saves })} /></TabsContent>
-      <TabsContent value="response" className={cn(pane, 'border-t')}><Response steps={earlier?.steps ?? now} from={earlier?.at} responses={data.skipSpec ? undefined : op?.responses} /></TabsContent>
+      <TabsContent value="response" className={cn(pane, 'border-t')}><Response steps={earlier?.steps ?? now} from={earlier?.at} responses={data.skipSpec || off ? undefined : op?.responses} /></TabsContent>
     </Tabs>
   </>
 }
@@ -184,10 +185,11 @@ function Checks({ list, onChange }: { list: Check[]; onChange: (l: Check[]) => v
   </>
 }
 
-function SpecCheck({ responses, skip, onChange }: { responses?: Responses; skip: boolean; onChange: (skip: boolean | undefined) => void }) {
+/** `off` is set when the checks are turned off for the whole collection. */
+function SpecCheck({ responses, skip, off, onChange }: { responses?: Responses; skip: boolean; off: boolean; onChange: (skip: boolean | undefined) => void }) {
   return <>
     <Heading>{t('API spec')}</Heading>
-    {responses
+    {off ? <Note>{t('Turned off for the whole collection. Turn it on again in the collection’s ⋯ menu.')}</Note> : responses
       ? <label className="flex items-start gap-2 text-sm">
           <Checkbox className="mt-0.5" checked={!skip} onCheckedChange={(on) => onChange(on === true ? undefined : true)} />
           <span>{t('Check the response against the API spec')}<small className="block text-xs text-muted-foreground">{t('Compares fields, types and allowed values. The spec describes: %list.', { list: checkedStatuses(responses).join(', ') })}</small></span>

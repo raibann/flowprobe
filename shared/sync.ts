@@ -132,11 +132,12 @@ export function linkedOp(data: RequestData, collections: Collection[]): Imported
   return op && callsEndpoint(data.request, op.request) ? op : undefined
 }
 
-/** Adds what the specs say about the responses, so a run can check them and a flow file works on its own. */
+/** Adds what the specs say about the responses, so a run can check them and a flow file works on its own. Collections with these checks turned off are left out. */
 export function withContracts(doc: FlowDoc, collections: Collection[]): FlowDoc {
   const found = new Map<string, Responses>()
   let schemas: Schemas = {}
   for (const c of collections) {
+    if (c.skipSpec) continue
     const mine = doc.nodes.flatMap(({ id, data }) => {
       const responses = data.kind === 'request' && data.ref?.collectionId === c.id ? linkedOp(data, [c])?.responses : undefined
       return responses ? [{ id, responses }] : []

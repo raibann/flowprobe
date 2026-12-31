@@ -68,6 +68,8 @@ Fields that the spec does not mention are fine, unless it forbids them with `add
 
 A difference makes the request fail, so it follows **Fail** and saves no values. To turn this off for one block, clear **Check the response against the API spec** under **Checks**.
 
+If a spec is often out of date, turn the checks off for all requests of its collection: open the collection's **⋯** menu and clear **Check responses against the API spec**. This also applies to its requests in other flows and to exported flow files, and it stays that way after a sync.
+
 A collection you imported with an older version has no response schemas yet. Choose **Sync with source** in its **⋯** menu to get them. The preview lists them before anything changes.
 
 ### Log in with cookies
