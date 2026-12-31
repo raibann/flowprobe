@@ -16,6 +16,7 @@
     "start": "vite build && node server/index.ts",
     "flow": "node cli.ts",
     "mcp": "node mcp.ts",
+    "pack": "node scripts/pack.ts",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
     "docs:dev": "vitepress dev docs",
