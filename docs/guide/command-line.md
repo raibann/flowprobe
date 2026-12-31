@@ -13,7 +13,7 @@ node cli.ts run --file flow.json --var baseUrl=https://staging.example.com
 | Command | What it does |
 |---|---|
 | `list` | Shows the flows and their ids |
-| `run` | Runs a flow by name or id, or from a file with `--file` |
+| `run` | Runs one or more flows by name or id, from files with `--file`, or every flow with `--all` |
 | `export` | Writes a flow to a file, without secret values |
 | `validate` | Checks a flow file without sending anything |
 
@@ -24,7 +24,26 @@ node cli.ts run --file flow.json --var baseUrl=https://staging.example.com
 | `--var name=value` | Sets a variable. Use it more than once for more variables. |
 | `--env <name>` | Uses the values of an environment, such as `Staging`. Without it, the default values are used, whatever the app is set to. |
 | `--report <file>` | Writes a report. The file name ends in `.json`, `.html` or `.xml` (JUnit). |
+| `--all` | Runs every flow. Collections with nothing connected to Start are skipped. |
+| `--file <path>` | Runs a flow file, or every `.json` file in a folder. More files can follow. |
+| `--jobs <number>` | How many flows run at the same time, from 1 to 20. Without it, 5. |
 | `--db <file>` | Uses another database file |
+
+## Run several flows
+
+```sh
+node cli.ts run "Log in" "Create an order"
+node cli.ts run --all --env Staging --report results.xml
+node cli.ts run --file flows --report results.xml
+```
+
+The flows run side by side, up to five at a time. Each one is printed when it ends, followed by a list of all of them. Use `--jobs 1` if they would get in each other's way, for example because they change the same data.
+
+All flows share one report and one exit code, which is 0 only when every flow passed. A JUnit report has a test suite for each flow. A JSON report has the flows in `flows`. The report of a single flow has not changed.
+
+`--var` and `--env` apply to every flow. Each flow keeps its own saved values and cookies.
+
+Names and files are checked first. If one cannot be used, nothing is sent and the exit code is 2.
 
 ## Secrets in CI
 
@@ -38,6 +57,6 @@ Exported files leave out secret values. Supply them with `--var`, or with an env
 
 | Code | `run` | `validate` |
 |---|---|---|
-| 0 | Passed | No errors |
-| 1 | Failed or stopped | The file has errors |
+| 0 | Every flow passed | No errors |
+| 1 | A flow failed or was stopped | The file has errors |
 | 2 | Could not run | The file could not be read |

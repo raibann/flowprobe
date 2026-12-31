@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-import { existsSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { openStore } from './server/db.ts'
@@ -8,16 +8,17 @@ import { environmentsIn, requireEnvironment, runVariables } from './shared/envir
 import { runFlow } from './shared/engine.ts'
 import { exportFlow, importFlow } from './shared/flowfile.ts'
 import { redact } from './shared/redact.ts'
-import { report, type ReportFormat } from './shared/report.ts'
+import { overall, reportAll, type FlowRun, type ReportFormat } from './shared/report.ts'
 import { withContracts } from './shared/sync.ts'
-import type { Flow } from './shared/types.ts'
+import type { Environment, Flow, RunStatus } from './shared/types.ts'
 import { errorMessage } from './shared/util.ts'
 import { validateFlow } from './shared/validate.ts'
 
 const HELP = `Usage:
   flowprobe list
-  flowprobe run <flow name or id> [options]
-  flowprobe run --file <flow.json> [options]
+  flowprobe run <flow name or id>... [options]
+  flowprobe run --all [options]
+  flowprobe run --file <flow.json or folder>... [options]
   flowprobe export <flow name or id> <file.json>
   flowprobe validate <flow.json>    Check a flow file without sending anything
 
@@ -25,22 +26,46 @@ Options:
   --var name=value     Set a variable (repeatable). FLOWPROBE_VAR_<name> also works.
   --env <name>         Use the values of an environment, such as Staging.
   --report <file>      Write a report: .json, .html or .xml (JUnit). Repeatable.
+                       Several flows share one report.
+  --jobs <number>      How many flows run at the same time. 5 if not set.
   --db <file>          Use another database file.
 
-Exit codes: 0 passed, 1 failed, 2 could not run.`
+Exit codes: 0 passed, 1 failed, 2 could not run. With several flows, 0 means that all passed.`
 
 const ENV = 'FLOWPROBE_VAR_'
+const MAX_JOBS = 20
+const WORD: Record<RunStatus, string> = { passed: 'Passed', failed: 'Failed', stopped: 'Stopped' }
 const FORMATS: Record<string, ReportFormat> = { '.json': 'json', '.html': 'html', '.xml': 'junit' }
+
+/** Takes the flow files out of folders. */
+const filesIn = (paths: string[]) => paths.flatMap((path) => {
+  if (!existsSync(path)) throw new Error(`No file or folder at ${path}.`)
+  if (!statSync(path).isDirectory()) return [path]
+  const files = readdirSync(path).filter((f) => f.endsWith('.json')).sort().map((f) => join(path, f))
+  if (!files.length) throw new Error(`No .json files in ${path}.`)
+  return files
+})
+const readFlow = (path: string): Flow => {
+  try { return importFlow(readFileSync(path, 'utf8')) } catch (e) { throw new Error(`${path}: ${errorMessage(e)}`) }
+}
+/** Leaves out collections that only hold requests, because their empty flow can never pass. */
+const connected = (flows: Flow[]) => flows.filter((f) => {
+  const start = f.doc.nodes.find((n) => n.type === 'start')?.id
+  const ok = f.doc.edges.some((e) => e.source === start)
+  if (!ok) console.log(`Skipped ${f.name}: nothing is connected to Start.`)
+  return ok
+})
 
 async function main(): Promise<number> {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: {
       var: { type: 'string', multiple: true, default: [] }, report: { type: 'string', multiple: true, default: [] },
-      file: { type: 'string' }, env: { type: 'string' }, db: { type: 'string' }, help: { type: 'boolean', short: 'h' },
+      file: { type: 'string', multiple: true, default: [] }, all: { type: 'boolean', default: false }, jobs: { type: 'string', default: '5' }, env: { type: 'string' }, db: { type: 'string' }, help: { type: 'boolean', short: 'h' },
     },
   })
-  const [command, name, out] = positionals
+  const [command, ...names] = positionals
+  const [name, out] = names
   if (values.help || !command) return console.log(HELP), values.help ? 0 : 2
 
   const openDb = () => {
@@ -48,10 +73,10 @@ async function main(): Promise<number> {
     if (!existsSync(path)) throw new Error(`No database at ${path}. Start the app once, or use --file.`)
     return openStore(path)
   }
-  const find = (flows: Flow[]) => {
-    const hits = flows.filter((f) => f.id === name || f.name === name)
+  const find = (flows: Flow[], wanted: string) => {
+    const hits = flows.filter((f) => f.id === wanted || f.name === wanted)
     if (hits.length === 1) return hits[0]
-    throw new Error(hits.length ? `Several flows are called "${name}". Use the id from "flowprobe list".` : `No flow called "${name}".`)
+    throw new Error(hits.length ? `Several flows are called "${wanted}". Use the id from "flowprobe list".` : `No flow called "${wanted}".`)
   }
 
   if (command === 'list') {
@@ -61,7 +86,7 @@ async function main(): Promise<number> {
   if (command === 'export') {
     if (!name || !out) throw new Error('Give a flow and a file to write.')
     const store = openDb()
-    const flow = find(store.flows())
+    const flow = find(store.flows(), name)
     writeFileSync(out, exportFlow({ ...flow, doc: withContracts(flow.doc, store.collections()) }, store.collections(), store.globals(), store.environments()))
     console.log(`Saved ${out}. Secret values were left out.`)
     return 0
@@ -75,7 +100,7 @@ async function main(): Promise<number> {
     console.log(`${errors.length ? 'Not valid' : 'Valid'}: ${count(errors.length, 'error')}, ${count(warnings.length, 'warning')}`)
     return errors.length ? 1 : 0
   }
-  if (command !== 'run' || (!name && !values.file)) return console.error(HELP), 2
+  if (command !== 'run' || (!names.length && !values.file.length && !values.all)) return console.error(HELP), 2
 
   const vars: Record<string, string> = {}
   for (const [k, v] of Object.entries(process.env)) if (k.startsWith(ENV) && v !== undefined) vars[k.slice(ENV.length)] = v
@@ -85,38 +110,71 @@ async function main(): Promise<number> {
     vars[pair.slice(0, at)] = pair.slice(at + 1)
   }
   for (const f of values.report) if (!FORMATS[extname(f)]) throw new Error(`Cannot tell the report format of "${f}". Use .json, .html or .xml.`)
+  const jobs = Number(values.jobs)
+  if (!(Number.isInteger(jobs) && jobs >= 1 && jobs <= MAX_JOBS)) throw new Error(`--jobs must be a whole number from 1 to ${MAX_JOBS}.`)
 
-  const store = values.file ? undefined : openDb()
-  const flow = store ? find(store.flows()) : importFlow(readFileSync(values.file!, 'utf8'))
-  const environment = values.env === undefined ? undefined : requireEnvironment(store ? store.environments() : environmentsIn(flow.doc.variables), values.env)
-  const doc = { ...(store ? withContracts(flow.doc, store.collections()) : flow.doc), variables: runVariables(flow.doc.variables, store?.globals() ?? [], environment?.id ?? '') }
-  // Environment variable names are upper-cased on Windows, so match them loosely.
-  for (const v of doc.variables) {
-    const hit = Object.keys(vars).find((k) => k !== v.key && k.toLowerCase() === v.key.toLowerCase())
-    if (hit && !(v.key in vars)) vars[v.key] = vars[hit]
-  }
+  // Everything is read and checked first, so a wrong name stops the command before anything is sent.
+  const store = values.file.length ? undefined : openDb()
+  if (values.all && (names.length || !store)) throw new Error('Use --all without flow names or files.')
+  // A shell turns "--file flows/*.json" into one file for the option and more names after it.
+  const flows = !store ? filesIn([...values.file, ...names]).map(readFlow) : values.all ? connected(store.flows()) : [...new Map(names.map((x) => find(store.flows(), x)).map((f) => [f.id, f])).values()]
+  if (!flows.length) throw new Error('There is no flow to run.')
+  const ready = flows.map((flow) => {
+    const list = store ? store.environments() : environmentsIn(flow.doc.variables)
+    let environment: Environment | undefined
+    try { environment = values.env === undefined ? undefined : requireEnvironment(list, values.env) } catch (e) { throw flows.length > 1 && !store ? new Error(`${flow.name}: ${errorMessage(e)}`) : e }
+    const doc = { ...(store ? withContracts(flow.doc, store.collections()) : flow.doc), variables: runVariables(flow.doc.variables, store?.globals() ?? [], environment?.id ?? '') }
+    // Environment variable names are upper-cased on Windows, so match them loosely.
+    const mine = { ...vars }
+    for (const v of doc.variables) {
+      const hit = Object.keys(vars).find((k) => k !== v.key && k.toLowerCase() === v.key.toLowerCase())
+      if (hit && !(v.key in vars)) mine[v.key] = vars[hit]
+    }
+    return { flow, doc, environment, vars: mine }
+  })
 
   const abort = new AbortController()
   process.once('SIGINT', () => abort.abort(new Error('Stopped')))
-  console.log(environment ? `${flow.name} (${environment.name})` : flow.name)
-  const result = await runFlow({
-    doc, send, vars, environment: environment?.name, signal: abort.signal,
-    emit: (e) => {
-      if (e.type !== 'step' || e.step.status === 'running') return
-      const s = e.step
-      console.log(`  ${s.status === 'fail' ? '✗' : '✓'} ${s.name}${s.iteration ? ` [${s.iteration}]` : ''}  ${s.response ? `${s.response.status}  ` : ''}${s.durationMs} ms${s.detail ? `  ${s.detail}` : ''}`)
-      if (s.error) console.log(`      ${s.error}`)
-      for (const c of s.checks ?? []) if (!c.ok) console.log(`      ${c.label} (got ${c.actual})`)
-    },
-  })
-  if (result.error) console.log(`  ${result.error}`)
-  const failed = result.steps.filter((s) => s.status === 'fail').length
-  console.log(`\n${result.status === 'passed' ? 'Passed' : result.status === 'failed' ? 'Failed' : 'Stopped'}: ${result.steps.length - failed} of ${result.steps.length} steps passed in ${result.durationMs} ms`)
+  const single = ready.length === 1
+  const runOne = async ({ flow, doc, environment, vars: mine }: (typeof ready)[number]): Promise<FlowRun> => {
+    // Lines of flows that run side by side would mix, so each flow is printed when it ends.
+    const lines: string[] = []
+    const print = (line: string) => void (single ? console.log(line) : lines.push(line))
+    print(environment ? `${flow.name} (${environment.name})` : flow.name)
+    const result = await runFlow({
+      doc, send, vars: mine, environment: environment?.name, signal: abort.signal,
+      emit: (e) => {
+        if (e.type !== 'step' || e.step.status === 'running') return
+        const s = e.step
+        print(`  ${s.status === 'fail' ? '✗' : '✓'} ${s.name}${s.iteration ? ` [${s.iteration}]` : ''}  ${s.response ? `${s.response.status}  ` : ''}${s.durationMs} ms${s.detail ? `  ${s.detail}` : ''}`)
+        if (s.error) print(`      ${s.error}`)
+        for (const c of s.checks ?? []) if (!c.ok) print(`      ${c.label} (got ${c.actual})`)
+      },
+    })
+    if (result.error) print(`  ${result.error}`)
+    const failed = result.steps.filter((s) => s.status === 'fail').length
+    print(`\n${WORD[result.status]}: ${result.steps.length - failed} of ${result.steps.length} steps passed in ${result.durationMs} ms${single ? '' : '\n'}`)
+    if (!single) console.log(lines.join('\n'))
+    const safe = redact(result, doc.variables.map((v) => (v.key in mine ? { ...v, value: mine[v.key] } : v)))
+    // A flow that never began, because the command was stopped, does not belong in the history.
+    if (result.steps.length || result.error) store?.saveRun(flow, safe, 'cli')
+    return { flow: flow.name, result: safe }
+  }
 
-  const safe = redact(result, doc.variables.map((v) => (v.key in vars ? { ...v, value: vars[v.key] } : v)))
-  for (const f of values.report) writeFileSync(f, report(FORMATS[extname(f)], flow.name, safe))
-  store?.saveRun(flow, safe, 'cli')
-  return result.status === 'passed' ? 0 : 1
+  const begun = performance.now()
+  const runs: FlowRun[] = []
+  let next = 0
+  await Promise.all(Array.from({ length: Math.min(jobs, ready.length) }, async () => {
+    for (let i = next++; i < ready.length; i = next++) runs[i] = await runOne(ready[i])
+  }))
+  const durationMs = Math.round(performance.now() - begun)
+  const status = overall(runs)
+  if (!single) {
+    for (const r of runs) console.log(`${r.result.status === 'passed' ? '✓' : '✗'} ${r.flow}${r.result.status === 'stopped' ? '  stopped' : ''}`)
+    console.log(`\n${WORD[status]}: ${runs.filter((r) => r.result.status === 'passed').length} of ${runs.length} flows passed in ${durationMs} ms`)
+  }
+  for (const f of values.report) writeFileSync(f, reportAll(FORMATS[extname(f)], runs, single ? undefined : durationMs))
+  return status === 'passed' ? 0 : 1
 }
 
 main().then((code) => { process.exitCode = code }, (e) => {

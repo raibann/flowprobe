@@ -78,10 +78,14 @@ Postman scripts are not run. Recreate them as checks and saved variables.
 node cli.ts list
 node cli.ts run "Demo: event registration" --report results.xml
 node cli.ts run "Demo: event registration" --env Staging
+node cli.ts run --all --report results.xml
 node cli.ts export "Demo: event registration" flow.json
 node cli.ts validate flow.json
 node cli.ts run --file flow.json --var baseUrl=https://staging.example.com
+node cli.ts run --file flows --report results.xml
 ```
+
+`run` takes several names or files, a folder of flow files, or `--all`. Up to five flows run at the same time, or as many as `--jobs` says. They share one report and one exit code, which is 0 only when all of them passed.
 
 Reports can be `.json`, `.html` or `.xml` (JUnit). Exit codes: 0 passed, 1 failed, 2 could not run.
 

@@ -34,7 +34,7 @@ More in [Import and sync](./guide/import-and-sync).
 - History of the last 100 runs of each flow
 - The last response of each block, kept until you send it again, with buttons to copy it
 - HTML, JUnit and JSON reports
-- A [command line](./guide/command-line) with exit codes for CI
+- A [command line](./guide/command-line) with exit codes for CI, which can run several flows at once and put them in one report
 
 ## Runs on your machine
 

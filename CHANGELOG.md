@@ -7,6 +7,7 @@ What changed in each version of Flowprobe, newest first.
 ### Added
 
 - API spec checks can be turned off for a whole collection, in its **⋯** menu.
+- The command line can run several flows at once: give more names or files, a folder, or `--all`. They share one report and one exit code. `--jobs` sets how many run at the same time.
 
 ## 0.2.0 (2026-12-30)
 
