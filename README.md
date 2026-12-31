@@ -8,9 +8,9 @@ The full documentation is in [docs](docs/guide/getting-started.md). To read it a
 
 ## Start
 
-Download the zip for your system from the [latest release](https://github.com/raibann/flowprobe/releases/latest), unzip it and open its start file. Node is included. [More about the downloads](docs/guide/getting-started.md#download).
+Needs Node 24 or later. Download the zip from the [latest release](https://github.com/raibann/flowprobe/releases/latest), unzip it and run `npm start` in its folder.
 
-To run it from the source, you need Node 24 or later.
+To run it from the source:
 
 ```
 npm install

@@ -1,0 +1,61 @@
+name: Download
+
+# Starts the zip of a release the way a user would, on each system and without the source.
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  push:
+    branches: [beta]
+    paths: [.github/workflows/download.yml]
+
+permissions:
+  contents: read
+
+jobs:
+  start:
+    name: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-15, macos-15-intel, windows-latest, ubuntu-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          package-manager-cache: false
+      - name: Download and unzip
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          # Empty means the latest release.
+          TAG: ${{ github.event.release.tag_name }}
+        run: |
+          gh release download $TAG --pattern 'flowprobe-*.zip'
+          if [ "$RUNNER_OS" = Windows ]; then
+            powershell -Command "Expand-Archive flowprobe-*.zip 'a folder'"
+          else
+            unzip -q flowprobe-*.zip -d "a folder"
+          fi
+          mv "a folder"/flowprobe-* "a folder/flowprobe"
+      - name: Start it
+        working-directory: a folder/flowprobe
+        run: |
+          npm start > ../log 2>&1 &
+          for i in $(seq 30); do curl -sf http://localhost:4455/api/state > ../state && break; sleep 1; done
+          cat ../log
+          grep -q 'Demo: event registration' ../state
+          curl -sf http://localhost:4455/ | grep '/assets/'
+      - name: Run the demo flow from the command line
+        working-directory: a folder/flowprobe
+        run: |
+          node cli.ts run "Demo: event registration"
+      - name: Ask the MCP server for its name
+        working-directory: a folder/flowprobe
+        run: |
+          echo '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"check","version":"1"}}}' | node mcp.ts | grep '"serverInfo"'

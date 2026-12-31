@@ -28,7 +28,7 @@ To work without touching your own flows, set `FLOWPROBE_DB` to another file.
 | `shared` | Code used by the app, server and command line: running flows, importing, syncing and checking |
 | `cli.ts` | The command line |
 | `mcp.ts` | The [MCP server](./mcp). Its tools are in `server/mcp.ts` |
-| `scripts` | Packing the downloads, and what their start file runs |
+| `scripts` | Packing the download, and what `npm start` runs in it |
 | `tests` | Tests, run with Vitest |
 | `docs` | This site, built with VitePress |
 
@@ -55,13 +55,13 @@ npm run docs:dev
 
 Pages are Markdown files in `docs`. The menus are in `docs/.vitepress/config.ts`.
 
-## Build the downloads
+## Build the download
 
 ```sh
 npm run pack
 ```
 
-This writes a zip for each system to `release`. It downloads Node from nodejs.org the first time and checks it against the published checksums.
+This builds the app and writes one zip for every system to `release`.
 
 ## License
 

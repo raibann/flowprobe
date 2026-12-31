@@ -8,8 +8,6 @@ The server runs on your computer and uses the same database as the app. The app 
 
 You need Node 24 or later and the [Flowprobe folder](./guide/getting-started) with its packages installed. Use the full path of `mcp.ts` in that folder.
 
-With a [download](./guide/getting-started#download), Node is included: use the full path of `node/node` in its folder, or `node/node.exe` on Windows, in place of `node`.
-
 ### Claude Code
 
 ```sh
