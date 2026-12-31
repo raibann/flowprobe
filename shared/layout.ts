@@ -1,6 +1,6 @@
 import type { FlowDoc, FlowNode, NodeData } from './types.ts'
 
-const PORTS: Record<NodeData['kind'], string[]> = { start: ['out'], request: ['success', 'fail'], condition: ['true', 'false'], loop: ['each', 'done'], delay: ['done'] }
+const PORTS: Record<NodeData['kind'], string[]> = { start: ['out'], request: ['success', 'fail'], condition: ['true', 'false'], loop: ['each', 'done'], delay: ['done'], flow: ['success', 'fail'] }
 const COLUMN = 290
 /** Start is narrower than the other blocks. */
 const FIRST = 200

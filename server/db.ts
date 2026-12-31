@@ -2,6 +2,7 @@ import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { findEnvironment, mapKeys } from '../shared/environments.ts'
+import { splitFlows, unpackFlow } from '../shared/flowfile.ts'
 import type { Collection, Environment, Flow, FlowInfo, ImportedCollection, LastSent, RunResult, RunSummary, Variable } from '../shared/types.ts'
 import { startDoc, uid, wasSent } from '../shared/util.ts'
 
@@ -58,6 +59,7 @@ export function openStore(path: string) {
       return first
     },
     transaction<T>(fn: () => T): T {
+      if (db.isTransaction) return fn()
       db.exec('BEGIN IMMEDIATE')
       try {
         const out = fn()
@@ -145,6 +147,17 @@ export function openStore(path: string) {
       })
       if (list.length > before) saveSetting('environments', list)
       return { ...f, doc: { ...f.doc, variables } }
+    },
+    /** Adds the flows that an imported flow runs and that are not here yet, each as a collection of its own. */
+    addInnerFlows(given: Flow): { flow: Flow; added: string[] } {
+      const { flow, added } = splitFlows(given, (id) => Boolean(store.flow(id)))
+      return { flow, added: added.map((f) => store.addImported(f).name) }
+    },
+    /** Adds a flow from a file as a new collection. */
+    addImported(given: Flow): Flow {
+      const id = uid()
+      const { flow, content } = unpackFlow({ ...store.adoptEnvironments(given), name: store.freeName(given.name) }, id)
+      return store.create(flow, content, null, '', id)
     },
     runs: (flowId: string) => db.prepare(`SELECT ${RUN_COLUMNS} FROM runs WHERE flow_id = ? ORDER BY started_at DESC LIMIT ${KEEP_RUNS}`).all(flowId) as unknown as RunSummary[],
     run: (id: string) => {

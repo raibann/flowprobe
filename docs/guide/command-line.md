@@ -64,6 +64,10 @@ An exported file includes the values of every environment, so `--env` also works
 
 Exported files leave out secret values. Supply them with `--var`, or with an environment variable such as `FLOWPROBE_VAR_adminPassword`.
 
+## Flows that run other flows
+
+An exported file includes every flow that its blocks run, so it works on its own. `--var`, `--env` and `--data` also apply to them. Their steps are printed with the name of the block first, such as `Log in › POST login`.
+
 ## Exit codes
 
 | Code | `run` | `validate` |

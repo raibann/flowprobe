@@ -90,6 +90,23 @@ test('runs with the values of an environment, and refuses one that does not exis
   expect(seen).toHaveLength(1)
 })
 
+test('adds a flow that runs another one, and later finds that one by its id', async () => {
+  const inner = structuredClone(example)
+  const block = (flowId: string) => ({ id: 'in', type: 'flow', position: { x: 200, y: 0 }, data: { kind: 'flow', name: 'Set up', flowId, inputs: [{ id: 'i', variable: 'password', value: 'hunter2-secret' }, { id: 'u', variable: 'baseUrl', value: baseUrl }], saves: [{ id: 's', variable: 'order', from: 'orderId' }] } })
+  const outer = (name: string, flowId: string, flows?: object) => ({ flowprobe: 1, name, doc: { parallel: false, variables: [], nodes: [example.doc.nodes[0], block(flowId)], edges: [{ id: 'e', source: 'start', sourceHandle: 'out', target: 'in', targetHandle: 'in' }], ...(flows && { flows }) } })
+  const made = (await call('create_flow', { flow: outer('Outer', 'login', { login: { name: 'Shared set up', doc: inner.doc } }) })).json()
+  expect(made).toMatchObject({ name: 'Outer', alsoAdded: ['Shared set up'] })
+  const run = await call('run_flow', { flow: 'Outer' })
+  expect(run.json()).toMatchObject({ status: 'passed', steps: [{ name: 'Set up', saved: ['order'] }, { name: 'Set up › Log in' }, { name: 'Set up › Create order' }] })
+  expect(run.text).not.toMatch(/hunter2/)
+  const file = JSON.parse((await call('get_flow', { flow: 'Outer' })).text)
+  const [id] = Object.keys(file.doc.flows)
+  expect((await call('create_flow', { flow: { ...file, name: 'Outer again' } })).json().alsoAdded).toBeUndefined()
+  // An agent can use a flow that is there without repeating it.
+  expect((await call('validate_flow', { flow: outer('By id', id) })).json().errors).toEqual([])
+  expect((await call('validate_flow', { flow: outer('By id', 'nope') })).json().errors).toEqual(['"Set up" runs the flow "nope", which is not in "flows".'])
+})
+
 test('refuses a broken flow and explains mistakes', async () => {
   const broken = structuredClone(example)
   broken.doc.edges[1].sourceHandle = 'done'

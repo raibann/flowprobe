@@ -29,6 +29,7 @@ const BLOCKS: [keyof typeof BLOCK_ICONS, Key, () => NodeData][] = [
   ['condition', 'Condition', () => ({ kind: 'condition', name: 'Condition', left: '', op: 'eq', right: '' })],
   ['loop', 'Loop', () => ({ kind: 'loop', name: 'Loop', mode: 'count', source: '3', item: 'item' })],
   ['delay', 'Delay', () => ({ kind: 'delay', name: 'Delay', ms: '1000' })],
+  ['flow', 'Flow', () => ({ kind: 'flow', name: 'Flow', flowId: '', inputs: [], saves: [] })],
 ]
 
 const TOOL = 'flowprobe-tool'
@@ -297,11 +298,12 @@ function RunLog() {
   const count = (status: 'fail' | 'success') => (rows ? rows.filter((r) => r.status === (status === 'fail' ? 'failed' : 'passed')).length : steps.filter((s) => s.status === status).length)
   const error = rows ? rows[row]?.error : summary?.error
   const total = nodes.filter((n) => n.type !== 'start').length
-  const reached = new Set(steps.map((s) => s.nodeId)).size
+  const reached = new Set(steps.filter((s) => !s.inside).map((s) => s.nodeId)).size
   const [label, color] = STATUS[running ? 'running' : (summary?.status ?? 'passed')]
   const isSecret = (key: string) => SENSITIVE.test(key) || [...variables, ...globals].some((v) => v.key === key && v.secret)
   const pick = (s: Step) => {
-    if (nodes.some((n) => n.id === s.nodeId)) useStore.setState({ selected: s.nodeId, nodes: nodes.map((n) => ({ ...n, selected: n.id === s.nodeId })) })
+    const id = (s.inside ?? s).nodeId
+    if (nodes.some((n) => n.id === id)) useStore.setState({ selected: id, openStep: s.inside ? s.id : null, nodes: nodes.map((n) => ({ ...n, selected: n.id === id })) })
   }
   return (
     <section aria-label={t('Run results')} data-testid="log" className="row-start-5 flex max-h-[230px] min-h-0 flex-col border-t bg-background min-[761px]:col-start-2 min-[761px]:row-start-4">
@@ -329,7 +331,7 @@ function RunLog() {
           <li key={s.id}>
             <button type="button" className="grid w-full grid-cols-[14px_minmax(120px,auto)_minmax(0,1fr)_36px_70px] gap-1.5 px-3.5 py-1 text-left tabular-nums outline-none hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset" onClick={() => pick(s)}>
               <b className={{ running: 'text-primary', fail: 'text-destructive', success: 'text-success' }[s.status]}>{{ running: '•', fail: '✗', success: '✓' }[s.status]}</b>
-              <span>{s.name}{s.iteration ? ` [${s.iteration}]` : ''}</span>
+              <span>{s.inside && <span className="text-muted-foreground">{s.inside.path.join(' › ')} › </span>}{s.name}{s.iteration ? ` [${s.iteration}]` : ''}</span>
               <span className={cn('truncate', s.status === 'fail' ? 'text-destructive' : 'text-muted-foreground')}>{s.status === 'running' && s.detail ? s.detail : s.error ?? s.checks?.find((c) => !c.ok)?.label ?? s.detail ?? ''}</span>
               <span>{s.response?.status ?? ''}</span><span className="text-right">{s.status === 'running' ? '' : ms(s.durationMs)}</span>
             </button>

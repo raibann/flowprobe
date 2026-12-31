@@ -3,13 +3,14 @@ import { isAbsolute, join } from 'node:path'
 import { McpServer } from '@modelcontextprotocol/server'
 import * as z from 'zod'
 import { formatGuide } from '../shared/agent.ts'
-import { requireEnvironment, runVariables } from '../shared/environments.ts'
+import { requireEnvironment } from '../shared/environments.ts'
 import { runFlow } from '../shared/engine.ts'
-import { exportFlow, importFlow, unpackFlow } from '../shared/flowfile.ts'
+import { exportFlow, importFlow } from '../shared/flowfile.ts'
+import { allVariables, withFlows } from '../shared/flows.ts'
 import { redactRun } from '../shared/rows.ts'
-import { withContracts } from '../shared/sync.ts'
-import type { Flow, RunResult, Variable } from '../shared/types.ts'
-import { uid } from '../shared/util.ts'
+import { prepareRun } from '../shared/sync.ts'
+import type { Flow, FlowInfo, RunResult, Variable } from '../shared/types.ts'
+import { stepName } from '../shared/util.ts'
 import { validateFlow } from '../shared/validate.ts'
 import type { Store } from './db.ts'
 import { send } from './send.ts'
@@ -47,7 +48,7 @@ function find(store: Store, name: string): Flow {
 const cut = (body?: string) => (body && body.length > MAX_BODY ? `${body.slice(0, MAX_BODY)}\n… cut, ${body.length} characters in total` : body)
 
 const stepsOf = (r: RunResult) => r.steps.map((s) => ({
-    name: s.name, iteration: s.iteration, status: s.status, durationMs: s.durationMs, detail: s.detail, error: s.error,
+    name: stepName(s), iteration: s.iteration, status: s.status, durationMs: s.durationMs, detail: s.detail, error: s.error,
     failedChecks: s.checks?.filter((c) => !c.ok).map((c) => `${c.label} (got ${c.actual})`),
     saved: s.saved && Object.keys(s.saved),
     cookies: s.cookies?.map((c) => (c.problem ? { name: c.name, problem: COOKIE_PROBLEM[c.problem] } : { name: c.name })),
@@ -76,11 +77,12 @@ export function mcpServer(open: () => Store, version: string): McpServer {
   }, async () => text(open().environments().map((e) => e.name)))
 
   server.registerTool('get_flow', {
-    title: 'Read a flow', description: 'Returns a flow in the flow file format, with the global variables it uses. Values of secret variables are left out.', annotations: readOnly,
+    title: 'Read a flow', description: 'Returns a flow in the flow file format, with the global variables it uses and the flows its blocks run. Values of secret variables are left out.', annotations: readOnly,
     inputSchema: z.object({ flow: flowName }),
   }, async ({ flow }) => {
     const store = open()
-    return text(exportFlow(find(store, flow), store.collections(), store.globals(), store.environments()))
+    const f = find(store, flow)
+    return text(exportFlow({ ...f, doc: withFlows(f.doc, store.flow) }, store.collections(), store.globals(), store.environments()))
   })
 
   server.registerTool('get_flow_format', {
@@ -94,24 +96,25 @@ export function mcpServer(open: () => Store, version: string): McpServer {
     const file = readFlow(input)
     // A file can be checked before the app was ever started.
     let globals: Variable[] = []
-    try { globals = open().globals() } catch {}
-    return text(validateFlow(file, globals))
+    let here: FlowInfo[] = []
+    try { [globals, here] = [open().globals(), open().flowList()] } catch {}
+    return text(validateFlow(file, globals, here))
   })
 
   server.registerTool('create_flow', {
-    title: 'Add a flow', description: 'Adds a flow to Flowprobe as a new collection. Existing flows are never changed. A flow with errors is refused.',
+    title: 'Add a flow', description: 'Adds a flow to Flowprobe as a new collection, and the flows in "flows" that are not there yet. Existing flows are never changed. A flow with errors is refused.',
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     inputSchema: flowInput,
   }, async (input) => {
     const file = readFlow(input)
     const store = open()
-    const { errors, warnings } = validateFlow(file, store.globals())
+    const { errors, warnings } = validateFlow(file, store.globals(), store.flowList())
     if (errors.length) return text({ errors, warnings }, true)
-    const given = store.adoptEnvironments(importFlow(file))
-    const collectionId = uid()
-    const { flow, content } = unpackFlow({ ...given, name: store.freeName(given.name) }, collectionId)
-    const { id, name } = store.create(flow, content, null, '', collectionId)
-    return text({ id, name, warnings, note: 'If Flowprobe is open in a browser, reload the page to see it.' })
+    const { id, name, added } = store.transaction(() => {
+      const { flow, added } = store.addInnerFlows(importFlow(file))
+      return { ...store.addImported(flow), added }
+    })
+    return text({ id, name, ...(added.length && { alsoAdded: added }), warnings, note: 'If Flowprobe is open in a browser, reload the page to see it.' })
   })
 
   server.registerTool('run_flow', {
@@ -126,9 +129,9 @@ export function mcpServer(open: () => Store, version: string): McpServer {
     const store = open()
     const flow = find(store, name)
     const environment = envName ? requireEnvironment(store.environments(), envName) : undefined
-    const doc = { ...withContracts(flow.doc, store.collections()), variables: runVariables(flow.doc.variables, store.globals(), environment?.id ?? '') }
+    const doc = prepareRun(flow.doc, { find: store.flow, collections: store.collections(), globals: store.globals(), environment: environment?.id })
     const result = await runFlow({ doc, send, vars, environment: environment?.name, signal: ctx.mcpReq.signal })
-    const safe = redactRun(result, doc.variables, vars)
+    const safe = redactRun(result, allVariables(doc), vars)
     return text(summary(store.saveRun(flow, safe, 'cli'), flow.name, safe))
   })
 

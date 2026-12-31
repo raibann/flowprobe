@@ -7,6 +7,7 @@ import { join } from 'node:path'
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { openStore } from '../server/db.ts'
 import { exportFlow } from '../shared/flowfile.ts'
+import { withFlows } from '../shared/flows.ts'
 import type { Flow } from '../shared/types.ts'
 import { emptyRequest, requestNode, startDoc } from '../shared/util.ts'
 
@@ -97,6 +98,28 @@ describe('running several flows', { timeout: 20_000 }, () => {
     expect(readFileSync(at('rows.xml'), 'utf8').match(/<testsuite name="[^"]*"/g)).toEqual(['<testsuite name="One [row 1]"', '<testsuite name="One [row 2]"'])
     const both = await run('run', '--file', at('flows'), '--data', at('rows.csv'))
     expect([both.code, both.out]).toEqual([1, expect.stringMatching(/✗ One\n✗ Two\n\nFailed: 0 of 2 flows passed/)])
+  })
+  it('runs a flow inside another one, from the database and from a file', async () => {
+    const outer = flow('Outer', '/outer')
+    outer.doc.variables = []
+    outer.doc.nodes[1] = { id: 'a', type: 'flow', position: { x: 200, y: 0 }, data: { kind: 'flow', name: 'Shared part', flowId: 'inner', inputs: [], saves: [] } }
+    const inner = flow('inner', '/{{who}}')
+    const store = openStore(at('inner.db'))
+    store.create(outer)
+    store.create(inner)
+    store.close()
+    writeFileSync(at('outer.json'), exportFlow({ ...outer, doc: withFlows(outer.doc, () => inner) }, [], [], [{ id: 'Staging', name: 'Staging' }]))
+    writeFileSync(at('who.csv'), 'who,typo\nann,1\nbob,2\n')
+    for (const from of [['Outer', '--db', at('inner.db')], ['--file', at('outer.json'), '--env', 'Staging']]) {
+      const r = await run('run', ...from, '--data', at('who.csv'), '--report', at('outer.json.xml'))
+      expect([r.code, r.err]).toEqual([0, expect.stringContaining('No flow uses these columns: typo.')])
+      expect(r.out).toMatch(/✓ Shared part › call \/\{\{who\}\}  200/)
+      expect(readFileSync(at('outer.json.xml'), 'utf8')).toContain('name="Shared part › call /{{who}}"')
+    }
+    expect(requests).toBe(4)
+    // Without the column nothing sets it, and the file says so before a run.
+    const bad = await run('validate', at('outer.json'))
+    expect([bad.code, bad.out]).toEqual([1, expect.stringContaining('In the flow "inner": "call /{{who}}" uses {{who}}')])
   })
   it('sends nothing when any flow cannot be used', async () => {
     const broken = await run('run', '--file', at('flows'), at('broken.json'))

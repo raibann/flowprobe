@@ -1,5 +1,5 @@
 import { Handle, Position, type NodeProps, type NodeTypes } from '@xyflow/react'
-import { ArrowRightLeftIcon, ClockIcon, LogInIcon, RepeatIcon, SplitIcon, type LucideIcon } from 'lucide-react'
+import { ArrowRightLeftIcon, ClockIcon, LogInIcon, RepeatIcon, SplitIcon, WorkflowIcon, type LucideIcon } from 'lucide-react'
 import { memo, useMemo } from 'react'
 import { cn } from '@/lib/utils'
 import { providedVariables, usedVariables } from '../shared/template.ts'
@@ -10,12 +10,13 @@ import { t, useLang, type Key } from './i18n.ts'
 import { useAllVariables, useStore } from './store.ts'
 
 type BlockData = Exclude<NodeData, { kind: 'start' }>
-export const BLOCK_ICONS: Record<BlockData['kind'], LucideIcon> = { request: ArrowRightLeftIcon, condition: SplitIcon, loop: RepeatIcon, delay: ClockIcon }
+export const BLOCK_ICONS: Record<BlockData['kind'], LucideIcon> = { request: ArrowRightLeftIcon, condition: SplitIcon, loop: RepeatIcon, delay: ClockIcon, flow: WorkflowIcon }
 const PORTS: Record<BlockData['kind'], [string, Key][]> = {
   request: [['success', 'Success'], ['fail', 'Fail']],
   condition: [['true', 'True'], ['false', 'False']],
   loop: [['each', 'Each item'], ['done', 'Done']],
   delay: [['done', 'Done']],
+  flow: [['success', 'Success'], ['fail', 'Fail']],
 }
 const BORDER = { idle: '', success: 'border-success', fail: 'border-destructive', running: 'border-primary motion-safe:animate-pulse' }
 const card = (selected: boolean) => cn('rounded-lg border bg-card text-xs text-card-foreground shadow-sm', selected && 'outline-2 outline-offset-1 outline-primary')
@@ -42,14 +43,16 @@ const Block = memo(function Block({ id, data, selected }: NodeProps & { data: Bl
   }, [nodes, variables, used])
   const source = data.kind === 'request' ? data.ref?.collectionId : undefined
   const shared = useStore((s) => (source && s.flows.find((f) => f.id === s.id)?.collectionId !== source ? s.flows.find((f) => f.collectionId === source)?.name : undefined))
+  const target = useStore((s) => (data.kind === 'flow' ? s.flows.find((f) => f.id === data.flowId)?.name : undefined))
   const Icon = BLOCK_ICONS[data.kind]
   return (
     <div className={cn(card(selected), 'w-[230px]', BORDER[step?.status ?? 'idle'])}>
       <div className="flex gap-2 rounded-t-[7px] bg-muted px-2.5 py-2 font-semibold"><Icon className="mt-px size-3.5 shrink-0 text-muted-foreground" /><span className="wrap-anywhere">{data.name}</span></div>
       {data.kind === 'request' && data.missing && <div className="mx-2 mt-2 rounded-md border border-destructive px-2 py-1 text-destructive">{t('Removed from the API spec')}</div>}
-      <div className="px-2.5 pt-2 pb-0.5 font-mono text-[11px] break-all text-muted-foreground">
+      {data.kind === 'flow' && <div className={cn('px-2.5 pt-2 wrap-anywhere', target === undefined ? 'text-destructive' : 'text-muted-foreground')}>{target ?? (data.flowId ? t('This flow was deleted') : t('No flow chosen'))}</div>}
+      {data.kind !== 'flow' && <div className="px-2.5 pt-2 pb-0.5 font-mono text-[11px] break-all text-muted-foreground">
         {data.kind === 'request' ? <><Method name={data.request.method} /> <Highlight text={data.request.url.replace(/^\{\{[^{}]+\}\}(?=\/)/, '')} /></> : <Highlight text={describe(data)} />}
-      </div>
+      </div>}
       {shared && <div className="truncate px-2.5 pt-0.5 text-[11px] text-muted-foreground" title={shared}>{t('From %name', { name: shared })}</div>}
       <div className="flex items-start justify-between pt-1 pb-1.5">
         <div className="relative px-3 py-0.5"><Handle type="target" position={Position.Left} id="in" />{data.kind === 'request' ? t('Send') : t('In')}</div>
@@ -79,4 +82,4 @@ function Start({ selected }: NodeProps) {
   </div>
 }
 
-export const nodeTypes: NodeTypes = { start: Start, request: Block, condition: Block, loop: Block, delay: Block }
+export const nodeTypes: NodeTypes = { start: Start, request: Block, condition: Block, loop: Block, delay: Block, flow: Block }

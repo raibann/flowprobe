@@ -1,5 +1,6 @@
 import { t } from './i18n.ts'
 import type { Cookie } from '../shared/cookies.ts'
+import type { FlowLinks } from '../shared/flows.ts'
 import type { LibraryEdit } from '../shared/library.ts'
 import type { Collection, Environment, Flow, FlowInfo, LastSent, Row, RunEvent, RunResult, RunSummary, SyncPreview, Variable } from '../shared/types.ts'
 
@@ -28,6 +29,7 @@ export const api = {
   createFlow: (name: string) => call<Flow>('POST', 'flows', { name }),
   importFlow: (text: string, collectionId?: string) => call<Flow>('POST', 'flow-import', { text, collectionId }),
   deleteFlow: (id: string) => call('DELETE', `flows/${id}`),
+  links: (flowId: string, environment: string) => call<FlowLinks>('GET', `flows/${flowId}/links?environment=${encodeURIComponent(environment)}`),
   runs: (flowId: string) => call<RunSummary[]>('GET', `flows/${flowId}/runs`),
   responses: (flowId: string) => call<Record<string, LastSent>>('GET', `flows/${flowId}/responses`),
   clearRuns: (flowId: string) => call('DELETE', `flows/${flowId}/runs`),

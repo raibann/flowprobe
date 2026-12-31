@@ -1,8 +1,9 @@
 import { findCycle, OP_LABEL, retryProblem } from './engine.ts'
 import { hasValue } from './environments.ts'
 import { importFlow } from './flowfile.ts'
+import { circleProblem, includedFlow } from './flows.ts'
 import { badLine } from './json.ts'
-import { BUILT_IN, splitName, usedNames } from './template.ts'
+import { BUILT_IN, savedNames, splitName, usedNames } from './template.ts'
 import type { FlowDoc, FlowNode, NodeData, Variable } from './types.ts'
 import { errorMessage } from './util.ts'
 
@@ -15,12 +16,12 @@ export type Problems = {
 }
 
 type Obj = Record<string, unknown>
-const PORTS: Record<NodeData['kind'], string[]> = { start: ['out'], request: ['success', 'fail'], condition: ['true', 'false'], loop: ['each', 'done'], delay: ['done'] }
+const PORTS: Record<NodeData['kind'], string[]> = { start: ['out'], request: ['success', 'fail'], condition: ['true', 'false'], loop: ['each', 'done'], delay: ['done'], flow: ['success', 'fail'] }
 const OPS = Object.keys(OP_LABEL)
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v)
 
-/** Checks a flow file without sending anything. `globals` are the global variables of the app it goes into. */
-export function validateFlow(text: string, globals: Variable[] = []): Problems {
+/** Checks a flow file without sending anything. `globals` are the global variables of the app it goes into, and `here` its flows, which the file can run without including them. */
+export function validateFlow(text: string, globals: Variable[] = [], here: { id: string }[] = []): Problems {
   let doc: FlowDoc
   try {
     doc = importFlow(text).doc
@@ -28,9 +29,26 @@ export function validateFlow(text: string, globals: Variable[] = []): Problems {
     return { errors: [errorMessage(e)], warnings: [], broken: true }
   }
   // The other checks read these fields, so they need the right shape first.
-  const errors = checkShape(doc)
-  return errors.length ? { errors, warnings: [], broken: true } : checkMeaning(doc, new Set(globals.filter(hasValue).map((g) => g.key)))
+  const flows = Object.entries(doc.flows ?? {})
+  const shape = [...checkShape(doc), ...flows.flatMap(([id, f]) => checkShape(f.doc).map((e) => `flows.${id}.doc: ${e}`))]
+  if (shape.length) return { errors: shape, warnings: [], broken: true }
+  const shared = new Set(globals.filter(hasValue).map((g) => g.key))
+  const known = new Set(here.map((f) => f.id))
+  const { errors, warnings } = checkMeaning(doc, doc, shared, known)
+  const circle = circleProblem(doc)
+  if (circle) errors.push(circle)
+  for (const [id, f] of flows) {
+    const inner = checkMeaning(f.doc, doc, shared, known, new Set(inputsFor(doc, id)))
+    const named = (x: string) => `In the flow "${f.name}": ${x}`
+    errors.push(...inner.errors.map(named))
+    warnings.push(...inner.warnings.map(named))
+  }
+  return { errors, warnings }
 }
+
+/** Names of the variables that blocks set for a flow they run. */
+const inputsFor = (doc: FlowDoc, id: string) => [doc, ...Object.values(doc.flows ?? {}).map((f) => f.doc)]
+  .flatMap((d) => d.nodes.flatMap((n) => (n.data.kind === 'flow' && n.data.flowId === id ? n.data.inputs.map((i) => i.variable) : [])))
 
 function checkShape(doc: FlowDoc): string[] {
   const errors: string[] = []
@@ -99,6 +117,10 @@ function checkShape(doc: FlowDoc): string[] {
       } else if (d.kind === 'loop') {
         strings('source', 'item')(d, here)
         oneOf(d, 'mode', ['count', 'list'], here)
+      } else if (d.kind === 'flow') {
+        field(d, 'flowId', 'string', here)
+        list(d.inputs, `${here}.inputs`, strings('variable', 'value'))
+        list(d.saves, `${here}.saves`, strings('variable', 'from'))
       } else if (d.kind === 'delay') field(d, 'ms', 'string', here)
     })
   })
@@ -110,7 +132,8 @@ function checkShape(doc: FlowDoc): string[] {
   return errors
 }
 
-function checkMeaning(doc: FlowDoc, globals: Set<string>): Problems {
+/** `file` is the doc that holds the other flows, `known` the ids of those outside the file, and `given` what the blocks that run this flow set. */
+function checkMeaning(doc: FlowDoc, file: FlowDoc, globals: Set<string>, known: Set<string>, given = new Set<string>()): Problems {
   const errors: string[] = []
   const warnings: string[] = []
   const nodes = new Map(doc.nodes.map((n) => [n.id, n]))
@@ -155,7 +178,7 @@ function checkMeaning(doc: FlowDoc, globals: Set<string>): Problems {
   const savedAt = new Map<string, number>()
   order.forEach((id, i) => {
     const data = nodes.get(id)!.data
-    if (data.kind === 'request') for (const s of data.saves) if (!savedAt.has(s.variable)) savedAt.set(s.variable, i)
+    for (const name of savedNames(data)) if (!savedAt.has(name)) savedAt.set(name, i)
   })
   const loops = doc.nodes.flatMap((n) => (n.data.kind === 'loop' ? [{ names: [n.data.item || 'item', 'index'], inside: reach(n, ['each']) }] : []))
 
@@ -167,7 +190,7 @@ function checkMeaning(doc: FlowDoc, globals: Set<string>): Problems {
       return
     }
     const options = [name, splitName(name)[0]]
-    if (options.some((o) => declared.get(o) || (savedAt.get(o) ?? Infinity) < at)) return
+    if (options.some((o) => declared.get(o) || given.has(o) || (savedAt.get(o) ?? Infinity) < at)) return
     if (id && loops.some((l) => l.inside.has(id) && options.some((o) => l.names.includes(o)))) return
     const shared = options.find((o) => globals.has(o))
     if (shared) return void fromGlobals.add(shared)
@@ -183,6 +206,14 @@ function checkMeaning(doc: FlowDoc, globals: Set<string>): Problems {
     const at = order.includes(n.id) ? order.indexOf(n.id) : Infinity
     for (const name of new Set(usedNames(data.kind === 'condition' && (data.op === 'exists' || data.op === 'missing') ? { ...data, left: '' } : data))) checkName(name, label(n), at, n.id)
     if (data.kind === 'delay' && !data.ms.includes('{{') && !(Number(data.ms) >= 0 && Number(data.ms) <= 3_600_000)) errors.push(`${label(n)}: the delay must be a number of milliseconds, up to one hour.`)
+    if (data.kind === 'flow') {
+      const inner = includedFlow(file, data.flowId)
+      if (!data.flowId) errors.push(`${label(n)}: choose the flow it runs, in "flowId".`)
+      else if (!inner && !known.has(data.flowId)) errors.push(`${label(n)} runs the flow "${data.flowId}", which is not in "flows".`)
+      if (!inner) continue
+      const has = new Set([...inner.doc.variables.map((v) => v.key), ...data.inputs.map((i) => i.variable), ...globals, ...inner.doc.nodes.flatMap((x) => savedNames(x.data))])
+      for (const s of data.saves) if (!has.has(s.from) && !has.has(splitName(s.from)[0])) errors.push(`${label(n)} keeps "${s.from}", which the flow "${inner.name}" does not save.`)
+    }
     if (data.kind !== 'request') continue
     const { url, body } = data.request
     const first = /^\s*\{\{\s*([^{}]+?)\s*\}\}/.exec(url)?.[1]

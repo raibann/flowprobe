@@ -4,14 +4,15 @@ import { extname, join } from 'node:path'
 import { parseArgs } from 'node:util'
 import { openStore } from './server/db.ts'
 import { send } from './server/send.ts'
-import { environmentsIn, requireEnvironment, runVariables } from './shared/environments.ts'
+import { environmentsIn, requireEnvironment } from './shared/environments.ts'
 import { runFlow, type RunOptions } from './shared/engine.ts'
 import { exportFlow, importFlow } from './shared/flowfile.ts'
+import { allDocs, allVariables, withFlows } from './shared/flows.ts'
 import { overall, reportAll, type FlowRun, type ReportFormat } from './shared/report.ts'
 import { readRows, redactRun, runRows, unusedColumns } from './shared/rows.ts'
-import { withContracts } from './shared/sync.ts'
-import type { Environment, Flow, RunResult, RunStatus } from './shared/types.ts'
-import { errorMessage } from './shared/util.ts'
+import { prepareRun, withContracts } from './shared/sync.ts'
+import type { Environment, Flow, FlowDoc, RunResult, RunStatus } from './shared/types.ts'
+import { errorMessage, stepName } from './shared/util.ts'
 import { validateFlow } from './shared/validate.ts'
 
 const HELP = `Usage:
@@ -92,7 +93,9 @@ async function main(): Promise<number> {
     if (!name || !out) throw new Error('Give a flow and a file to write.')
     const store = openDb()
     const flow = find(store.flows(), name)
-    writeFileSync(out, exportFlow({ ...flow, doc: withContracts(flow.doc, store.collections()) }, store.collections(), store.globals(), store.environments()))
+    const collections = store.collections()
+    const prepare = (d: FlowDoc) => withContracts(d, collections)
+    writeFileSync(out, exportFlow({ ...flow, doc: withFlows(prepare(flow.doc), store.flow, prepare) }, collections, store.globals(), store.environments()))
     console.log(`Saved ${out}. Secret values were left out.`)
     return 0
   }
@@ -126,17 +129,18 @@ async function main(): Promise<number> {
   if (!flows.length) throw new Error('There is no flow to run.')
   const rows = values.data === undefined ? undefined : dataFrom(values.data)
   if (rows) {
-    const unused = unusedColumns(rows, flows.map((f) => ({ ...f.doc, variables: [...f.doc.variables, ...(store?.globals() ?? [])] })))
+    const docs = flows.flatMap((f) => allDocs(store ? withFlows(f.doc, store.flow) : f.doc))
+    const unused = unusedColumns(rows, [...docs, { nodes: [], variables: store?.globals() ?? [] }])
     if (unused.length) console.error(`No flow uses these columns: ${unused.join(', ')}.`)
   }
   const ready = flows.map((flow) => {
-    const list = store ? store.environments() : environmentsIn(flow.doc.variables)
+    const list = store ? store.environments() : environmentsIn(allVariables(flow.doc))
     let environment: Environment | undefined
     try { environment = values.env === undefined ? undefined : requireEnvironment(list, values.env) } catch (e) { throw flows.length > 1 && !store ? new Error(`${flow.name}: ${errorMessage(e)}`) : e }
-    const doc = { ...(store ? withContracts(flow.doc, store.collections()) : flow.doc), variables: runVariables(flow.doc.variables, store?.globals() ?? [], environment?.id ?? '') }
+    const doc = prepareRun(flow.doc, { find: store?.flow, collections: store?.collections(), globals: store?.globals(), environment: environment?.id })
     // Environment variable names are upper-cased on Windows, so match them loosely.
     const mine = { ...vars }
-    for (const v of doc.variables) {
+    for (const v of allVariables(doc)) {
       const hit = Object.keys(vars).find((k) => k !== v.key && k.toLowerCase() === v.key.toLowerCase())
       if (hit && !(v.key in vars)) mine[v.key] = vars[hit]
     }
@@ -162,7 +166,7 @@ async function main(): Promise<number> {
         if (e.type === 'row') end(e.row)
         if (e.type !== 'step' || e.step.status === 'running') return
         const s = e.step
-        print(`  ${s.status === 'fail' ? '✗' : '✓'} ${s.name}${s.iteration ? ` [${s.iteration}]` : ''}  ${s.response ? `${s.response.status}  ` : ''}${s.durationMs} ms${s.detail ? `  ${s.detail}` : ''}`)
+        print(`  ${s.status === 'fail' ? '✗' : '✓'} ${stepName(s)}${s.iteration ? ` [${s.iteration}]` : ''}  ${s.response ? `${s.response.status}  ` : ''}${s.durationMs} ms${s.detail ? `  ${s.detail}` : ''}`)
         if (s.error) print(`      ${s.error}`)
         for (const c of s.checks ?? []) if (!c.ok) print(`      ${c.label} (got ${c.actual})`)
       },
@@ -171,7 +175,7 @@ async function main(): Promise<number> {
     if (result.rows) print(`${WORD[result.status]}: ${result.rows.filter((r) => r.status === 'passed').length} of ${result.rows.length} rows passed in ${result.durationMs} ms${single ? '' : '\n'}`)
     else end(result)
     if (!single) console.log(lines.join('\n'))
-    const safe = redactRun(result, doc.variables, mine)
+    const safe = redactRun(result, allVariables(doc), mine)
     // A flow that never began, because the command was stopped, does not belong in the history.
     if (result.steps.length || result.error || result.rows?.some((r) => r.steps.length || r.error)) store?.saveRun(flow, safe, 'cli')
     return { flow: flow.name, result: safe }

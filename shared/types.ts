@@ -46,14 +46,21 @@ export type RequestData = {
 export type ConditionData = { kind: 'condition'; name: string; left: string; op: Op; right: string }
 export type LoopData = { kind: 'loop'; name: string; mode: 'count' | 'list'; source: string; item: string }
 export type DelayData = { kind: 'delay'; name: string; ms: string }
-export type NodeData = StartData | RequestData | ConditionData | LoopData | DelayData
+/** A value that the other flow starts with, instead of its own. */
+export type FlowInput = { id: string; variable: string; value: string }
+/** Keeps the value that the other flow has in `from`, as `variable`. */
+export type FlowSave = { id: string; variable: string; from: string }
+/** Runs another flow, see flows.ts. */
+export type FlowData = { kind: 'flow'; name: string; flowId: string; inputs: FlowInput[]; saves: FlowSave[] }
+export type NodeData = StartData | RequestData | ConditionData | LoopData | DelayData | FlowData
 
 export type FlowNode = { id: string; type: NodeData['kind']; position: { x: number; y: number }; data: NodeData }
 export type FlowEdge = { id: string; source: string; target: string; sourceHandle?: string | null; targetHandle?: string | null }
 /** `value` is the default. `values` holds the ones for environments, see environments.ts. */
 export type Variable = { id: string; key: string; value: string; secret: boolean; values?: Record<string, string> }
 export type Environment = { id: string; name: string }
-export type FlowDoc = { nodes: FlowNode[]; edges: FlowEdge[]; variables: Variable[]; parallel: boolean; /** The ones that `responses` of the blocks refer to. */ schemas?: Schemas }
+export type FlowDoc = { nodes: FlowNode[]; edges: FlowEdge[]; variables: Variable[]; parallel: boolean; /** The ones that `responses` of the blocks refer to. */ schemas?: Schemas; /** Only in flow files and during a run: every flow that its blocks run, by id. */ flows?: Record<string, IncludedFlow> }
+export type IncludedFlow = { name: string; doc: FlowDoc }
 export type Flow = { id: string; name: string; doc: FlowDoc }
 /** A collection as listed. It owns exactly one flow, whose id and name stand for both. Nested folders are written "Orders / Admin". */
 export type FlowInfo = { id: string; collectionId: string; name: string; folder: string; lastRun: RunStatus | null }
@@ -71,9 +78,12 @@ export type ResponseData = {
 export type CheckResult = { label: string; ok: boolean; actual: string }
 export type Step = {
   id: string
+  /** Starts with the ids of the flow blocks around it, so it never matches a block on the canvas. */
   nodeId: string
   name: string
   kind: NodeData['kind']
+  /** Set for a step of a flow that a block runs: the block on the canvas, and the names of the blocks around the step. */
+  inside?: { nodeId: string; path: string[] }
   iteration?: string
   status: 'running' | 'success' | 'fail'
   /** Output port the run followed. */
@@ -102,6 +112,8 @@ export type RunResult = {
   variables: Record<string, unknown>
   /** The cookies at the end, for a single block that is sent next. Never stored. */
   cookies?: Cookie[]
+  /** Values that went into or came out of a secret variable of another flow. Never stored. */
+  secrets?: string[]
   /** Set when a data file was used. The steps are in the rows then. */
   rows?: RowResult[]
 }

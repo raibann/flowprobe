@@ -3,6 +3,7 @@
 ## Flows
 
 - Request, Condition, Loop and Delay blocks on a canvas
+- Flow blocks that run another flow, so steps such as a login are built only once
 - Success and Fail paths for every request
 - Branches that run in order, or in parallel
 - One click lines up all blocks without changing the order they run in

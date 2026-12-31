@@ -12,16 +12,18 @@ import { folderPath } from '../shared/util.ts'
 import { api } from './api.ts'
 import { IconButton, Labeled, Method, Note, STATUS, confirmAction } from './controls.tsx'
 import { t, type Key } from './i18n.ts'
-import { addFlow, attempt, blocksFor, closeTab, duplicateFlow, flush, isRunning, moveFlow, moveFolder, moveTab, notify, openFlow, removeFlow, renameFlow, useStore, editCollection } from './store.ts'
+import { addFlow, attempt, blocksFor, closeTab, duplicateFlow, flushAll, isRunning, loadLinks, moveFlow, moveFolder, moveTab, notify, openFlow, removeFlow, renameFlow, useStore, editCollection } from './store.ts'
 import { BRANCH, Tree, toTree, useFolding } from './Tree.tsx'
 
 type Named = { id: string; name: string }
 const useNewCollection = create(() => ({ open: false }))
 /** Asks for a name. The collection and its flow are created only after that. */
 export const newCollection = () => useNewCollection.setState({ open: true })
-export const exportFile = (id: string) => void attempt(async () => { await flush(id); location.href = `/api/flows/${id}/export` })
+export const exportFile = (id: string) => void attempt(async () => { await flushAll(id); location.href = `/api/flows/${id}/export` })
 export const deleteCollection = (flow: Named) => void attempt(async () => {
-  if (!(await confirmAction({ title: t('Delete %name?', { name: flow.name }), body: t('This deletes its requests, its flow and its run history, and cannot be undone. Blocks in other flows stay.'), action: t('Delete collection') }))) return
+  const { usedBy } = await loadLinks(flow.id)
+  const used = usedBy.length ? ` ${t('These flows run it, and will fail: %list.', { list: usedBy.join(', ') })}` : ''
+  if (!(await confirmAction({ title: t('Delete %name?', { name: flow.name }), body: t('This deletes its requests, its flow and its run history, and cannot be undone. Blocks in other flows stay.') + used, action: t('Delete collection') }))) return
   await removeFlow(flow.id)
   notify(t('Deleted %name.', { name: flow.name }))
 })
