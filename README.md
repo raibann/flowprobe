@@ -87,6 +87,8 @@ node cli.ts run --file flows --report results.xml
 
 `run` takes several names or files, a folder of flow files, or `--all`. Up to five flows run at the same time, or as many as `--jobs` says. They share one report and one exit code, which is 0 only when all of them passed.
 
+`--data users.csv` runs each flow once for every row of a CSV or JSON file.
+
 Reports can be `.json`, `.html` or `.xml` (JUnit). Exit codes: 0 passed, 1 failed, 2 could not run.
 
 Exported files leave out secret values. Supply them in CI with `--var` or an environment variable such as `FLOWPROBE_VAR_adminPassword`.

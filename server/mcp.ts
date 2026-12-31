@@ -6,7 +6,7 @@ import { formatGuide } from '../shared/agent.ts'
 import { requireEnvironment, runVariables } from '../shared/environments.ts'
 import { runFlow } from '../shared/engine.ts'
 import { exportFlow, importFlow, unpackFlow } from '../shared/flowfile.ts'
-import { redact } from '../shared/redact.ts'
+import { redactRun } from '../shared/rows.ts'
 import { withContracts } from '../shared/sync.ts'
 import type { Flow, RunResult, Variable } from '../shared/types.ts'
 import { uid } from '../shared/util.ts'
@@ -46,17 +46,20 @@ function find(store: Store, name: string): Flow {
 
 const cut = (body?: string) => (body && body.length > MAX_BODY ? `${body.slice(0, MAX_BODY)}\n… cut, ${body.length} characters in total` : body)
 
-/** `result` must already be redacted. */
-const summary = (runId: string, flow: string, r: RunResult) => ({
-  runId, flow, status: r.status, environment: r.environment, error: r.error, startedAt: r.startedAt, durationMs: r.durationMs,
-  steps: r.steps.map((s) => ({
+const stepsOf = (r: RunResult) => r.steps.map((s) => ({
     name: s.name, iteration: s.iteration, status: s.status, durationMs: s.durationMs, detail: s.detail, error: s.error,
     failedChecks: s.checks?.filter((c) => !c.ok).map((c) => `${c.label} (got ${c.actual})`),
     saved: s.saved && Object.keys(s.saved),
     cookies: s.cookies?.map((c) => (c.problem ? { name: c.name, problem: COOKIE_PROBLEM[c.problem] } : { name: c.name })),
     request: s.request && { method: s.request.method, url: s.request.url, body: cut(s.request.body) },
     response: s.response && { status: s.response.status, body: s.response.base64 ? `(binary, ${s.response.size} bytes)` : cut(s.response.body) },
-  })),
+}))
+
+/** `result` must already be redacted. */
+const summary = (runId: string, flow: string, r: RunResult) => ({
+  runId, flow, status: r.status, environment: r.environment, error: r.error, startedAt: r.startedAt, durationMs: r.durationMs,
+  // A data file can have hundreds of rows, so only those that did not pass show their steps.
+  ...(r.rows ? { rows: r.rows.map((x, i) => ({ row: i + 1, status: x.status, error: x.error, values: x.values, steps: x.status === 'passed' ? undefined : stepsOf(x) })) } : { steps: stepsOf(r) }),
 })
 
 /** `open` runs on each call, so a missing database is reported to the agent instead of stopping the server. */
@@ -125,7 +128,7 @@ export function mcpServer(open: () => Store, version: string): McpServer {
     const environment = envName ? requireEnvironment(store.environments(), envName) : undefined
     const doc = { ...withContracts(flow.doc, store.collections()), variables: runVariables(flow.doc.variables, store.globals(), environment?.id ?? '') }
     const result = await runFlow({ doc, send, vars, environment: environment?.name, signal: ctx.mcpReq.signal })
-    const safe = redact(result, doc.variables.map((v) => (v.key in vars ? { ...v, value: vars[v.key] } : v)))
+    const safe = redactRun(result, doc.variables, vars)
     return text(summary(store.saveRun(flow, safe, 'cli'), flow.name, safe))
   })
 
@@ -134,7 +137,7 @@ export function mcpServer(open: () => Store, version: string): McpServer {
     inputSchema: z.object({ flow: flowName, limit: z.number().int().min(1).max(100).default(10) }),
   }, async ({ flow, limit }) => {
     const store = open()
-    return text(store.runs(find(store, flow).id).slice(0, limit).map(({ id, status, environment, startedAt, durationMs }) => ({ runId: id, status, environment: environment ?? undefined, startedAt, durationMs })))
+    return text(store.runs(find(store, flow).id).slice(0, limit).map(({ id, status, environment, startedAt, durationMs, rows }) => ({ runId: id, status, rows: rows ?? undefined, environment: environment ?? undefined, startedAt, durationMs })))
   })
 
   server.registerTool('get_run', {

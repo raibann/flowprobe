@@ -35,7 +35,7 @@ export function redact(result: RunResult, variables: Variable[]): RunResult {
       return v.map((x) => clean(x))
     }
     if (v && typeof v === 'object') {
-      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, (key === 'saved' || key === 'variables') && isSecret(k) ? MASK : clean(x, k)]))
+      return Object.fromEntries(Object.entries(v).map(([k, x]) => [k, (key === 'saved' || key === 'variables' || key === 'values') && isSecret(k) ? MASK : clean(x, k)]))
     }
     return v
   }

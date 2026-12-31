@@ -4,14 +4,14 @@ import { extname, join, normalize, sep } from 'node:path'
 import type { Cookie } from '../shared/cookies.ts'
 import { environmentProblem, runVariables } from '../shared/environments.ts'
 import { runFlow } from '../shared/engine.ts'
+import { checkRows, redactRun, runRows } from '../shared/rows.ts'
 import { exportFlow, importFlow, replaceFlow, unpackFlow } from '../shared/flowfile.ts'
 import { editLibrary, findTwin, keepEdits, relink, replacedBySpec, type LibraryEdit } from '../shared/library.ts'
 import { parseOpenApi } from '../shared/openapi.ts'
 import { parsePostman } from '../shared/postman.ts'
-import { redact } from '../shared/redact.ts'
 import { report, type ReportFormat } from '../shared/report.ts'
 import { previewSync, syncFlow, withContracts } from '../shared/sync.ts'
-import type { Environment, Flow, RunEvent, Variable } from '../shared/types.ts'
+import type { Environment, Flow, Row, RunEvent, Variable } from '../shared/types.ts'
 import { errorMessage, folderPath, startDoc, uid } from '../shared/util.ts'
 import { validateFlow } from '../shared/validate.ts'
 import { openStore } from './db.ts'
@@ -163,7 +163,8 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
     // Takes the file itself, so an agent in another project can check its work.
     case 'POST flow-validate': return reply(validateFlow((await readBody(req)).toString(), store.globals()))
     case 'POST flows/:id/run': {
-      const { only, vars, cookies, environment: envId = '' } = (await body()) as { only?: string; vars?: Record<string, unknown>; cookies?: Cookie[]; environment?: string }
+      const { only, vars, cookies, environment: envId = '', rows } = (await body()) as { only?: string; vars?: Record<string, unknown>; cookies?: Cookie[]; environment?: string; rows?: Row[] }
+      if (rows) try { checkRows(rows) } catch (e) { throw new HttpError(400, errorMessage(e)) }
       const flow = need(store.flow(id))
       const environment = store.environments().find((e) => e.id === envId)
       // Falling back to the default values here could send requests to the wrong server.
@@ -173,15 +174,16 @@ async function api(req: IncomingMessage, res: ServerResponse, url: URL) {
       res.on('close', () => abort.abort(new Error('Stopped')))
       res.writeHead(200, { 'content-type': 'application/x-ndjson', 'cache-control': 'no-store' })
       const write = (e: RunEvent) => { if (!res.destroyed) res.write(`${JSON.stringify(e)}\n`) }
-      const result = await runFlow({ doc, send, emit: write, signal: abort.signal, only, vars, cookies, environment: environment?.name })
+      const options = { doc, send, emit: write, signal: abort.signal, vars, environment: environment?.name }
+      const result = rows ? await runRows({ ...options, rows }) : await runFlow({ ...options, only, cookies })
       // The flow may have been deleted while it was running.
       let runId: string | undefined
       if (store.flow(id)) {
-        const safe = redact(result, doc.variables)
+        const safe = redactRun(result, doc.variables, vars)
         if (only) store.keepResponses(flow, safe)
         else runId = store.saveRun(flow, safe, 'app')
       }
-      write({ type: 'end', result: { ...result, steps: [] }, runId })
+      write({ type: 'end', result: { ...result, steps: [], rows: undefined }, runId })
       return void res.end()
     }
     case 'GET runs/:id': return reply(need(store.run(id)))

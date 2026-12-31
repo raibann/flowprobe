@@ -1,7 +1,7 @@
 import { t } from './i18n.ts'
 import type { Cookie } from '../shared/cookies.ts'
 import type { LibraryEdit } from '../shared/library.ts'
-import type { Collection, Environment, Flow, FlowInfo, LastSent, RunEvent, RunResult, RunSummary, SyncPreview, Variable } from '../shared/types.ts'
+import type { Collection, Environment, Flow, FlowInfo, LastSent, Row, RunEvent, RunResult, RunSummary, SyncPreview, Variable } from '../shared/types.ts'
 
 async function call<T>(method: string, path: string, body?: unknown): Promise<T> {
   let res: Response
@@ -36,7 +36,7 @@ export const api = {
   previewImport: (input: ImportInput) => call<{ preview: SyncPreview; text: string; twin?: string }>('POST', 'import/preview', input),
   applyImport: (input: ImportInput) => call<{ flowId?: string; updatedFlows: string[] }>('POST', 'import/apply', input),
 
-  async execute(flowId: string, body: { only?: string; vars?: Record<string, unknown>; cookies?: Cookie[]; environment?: string }, signal: AbortSignal, onEvent: (e: RunEvent) => void) {
+  async execute(flowId: string, body: { only?: string; vars?: Record<string, unknown>; cookies?: Cookie[]; environment?: string; rows?: Row[] }, signal: AbortSignal, onEvent: (e: RunEvent) => void) {
     const res = await fetch(`/api/flows/${flowId}/run`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body), signal })
     if (!res.ok || !res.body) throw new Error((await res.json().catch(() => ({}))).error || 'The run could not start.')
     const reader = res.body.pipeThrough(new TextDecoderStream()).getReader()

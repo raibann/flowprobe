@@ -88,10 +88,20 @@ describe('running several flows', { timeout: 20_000 }, () => {
     expect(store.flowList().map((f) => store.runs(f.id).length).sort()).toEqual([0, 2, 2])
     store.close()
   })
+  it('runs a flow once for each row of a data file', async () => {
+    writeFileSync(at('rows.csv'), 'baseUrl,emial\n{{unset}},a\n' + base + ',b\n')
+    const r = await run('run', 'One', '--data', at('rows.csv'), '--report', at('rows.xml'))
+    expect([r.code, requests]).toEqual([1, 1])
+    expect(r.out).toMatch(/^One\nRow 1 of 2\n[^]*Row 2 of 2\n[^]*\nFailed: 1 of 2 rows passed in \d+ ms\n$/)
+    expect(r.err).toContain('No flow uses these columns: emial.')
+    expect(readFileSync(at('rows.xml'), 'utf8').match(/<testsuite name="[^"]*"/g)).toEqual(['<testsuite name="One [row 1]"', '<testsuite name="One [row 2]"'])
+    const both = await run('run', '--file', at('flows'), '--data', at('rows.csv'))
+    expect([both.code, both.out]).toEqual([1, expect.stringMatching(/✗ One\n✗ Two\n\nFailed: 0 of 2 flows passed/)])
+  })
   it('sends nothing when any flow cannot be used', async () => {
     const broken = await run('run', '--file', at('flows'), at('broken.json'))
     expect([broken.code, broken.err]).toEqual([2, expect.stringContaining('broken.json: The flow file is not valid JSON')])
-    for (const args of [['One', 'Nope'], ['--file', at('empty')], ['--file', at('missing.json')], ['--all', 'One'], ['--all', '--file', at('flows')], ['One', '--jobs', '0'], []]) {
+    for (const args of [['One', 'Nope'], ['--file', at('empty')], ['--file', at('missing.json')], ['--all', 'One'], ['--all', '--file', at('flows')], ['One', '--jobs', '0'], ['One', '--data', at('missing.csv')], ['One', '--data', at('flows/notes.txt')], []]) {
       expect([args, (await run('run', ...args)).code]).toEqual([args, 2])
     }
     expect(requests).toBe(0)

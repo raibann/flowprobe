@@ -23,6 +23,7 @@ node cli.ts run --file flow.json --var baseUrl=https://staging.example.com
 |---|---|
 | `--var name=value` | Sets a variable. Use it more than once for more variables. |
 | `--env <name>` | Uses the values of an environment, such as `Staging`. Without it, the default values are used, whatever the app is set to. |
+| `--data <file>` | Runs each flow once for every row of a `.csv` or `.json` file |
 | `--report <file>` | Writes a report. The file name ends in `.json`, `.html` or `.xml` (JUnit). |
 | `--all` | Runs every flow. Collections with nothing connected to Start are skipped. |
 | `--file <path>` | Runs a flow file, or every `.json` file in a folder. More files can follow. |
@@ -44,6 +45,16 @@ All flows share one report and one exit code, which is 0 only when every flow pa
 `--var` and `--env` apply to every flow. Each flow keeps its own saved values and cookies.
 
 Names and files are checked first. If one cannot be used, nothing is sent and the exit code is 2.
+
+## Run with a data file
+
+```sh
+node cli.ts run "Create an order" --data orders.csv --report results.xml
+```
+
+The flow runs once for each row, one row after the other. A row that fails does not stop the ones after it, and the exit code is 0 only when all rows passed. See [Run with a data file](./build-a-flow#run-with-a-data-file) for the format.
+
+The values of a row are used before `--var`, the environment and the values in the flow. In a JUnit report, each row is a test suite of its own, such as `Create an order [row 2]`. With several flows, each of them runs with every row.
 
 ## Secrets in CI
 
