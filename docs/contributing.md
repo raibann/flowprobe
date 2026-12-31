@@ -39,6 +39,8 @@ npm test
 npm run docs:build
 ```
 
+GitHub runs these on every pull request, builds the app and the Docker image, and runs the demo flow in a container.
+
 - Keep a pull request to one change, and say why it is needed.
 - Add a test when you change how something behaves.
 - Text in the app needs a Khmer translation in `src/i18n.ts`. The type check fails without one. If you do not know Khmer, say so in the pull request.
