@@ -2,7 +2,7 @@
 
 What changed in each version of Flowprobe, newest first.
 
-## Unreleased
+## 0.5.0 (2026-12-31)
 
 ### Before you update
 

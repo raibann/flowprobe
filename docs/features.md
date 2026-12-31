@@ -54,7 +54,7 @@ More in [Import and sync](./guide/import-and-sync).
 
 The version that added each main feature, newest first. The [changelog](https://github.com/raibann/flowprobe/blob/main/CHANGELOG.md) has the details, and what to know before you update.
 
-### Unreleased
+### 0.5.0
 
 - [Flow blocks](./guide/build-a-flow#run-another-flow) that run another flow
 
